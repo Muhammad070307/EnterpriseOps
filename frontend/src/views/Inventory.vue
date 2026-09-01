@@ -1,134 +1,421 @@
 <template>
   <div class="inventory-page">
+
+    <!-- Back to Dashboard -->
+    <BackToDashboard />
+
     <!-- Header -->
     <div class="page-header">
       <div>
+        <div class="eyebrow">
+          Asset & Inventory Management
+        </div>
+
         <h1>Inventory</h1>
-        <p>Manage inventory items, stock levels, and suppliers.</p>
+
+        <p>
+          Manage inventory items, stock levels, suppliers and storage locations.
+        </p>
       </div>
 
-      <button class="add-button" @click="openAddModal">
+      <button
+        v-if="canCreate"
+        class="add-button"
+        type="button"
+        @click="openAddModal"
+      >
         + Add Inventory Item
       </button>
     </div>
 
+    <!-- Role Banner -->
+    <div class="role-banner">
+      <div class="role-icon">
+        {{ roleInitial }}
+      </div>
+
+      <div>
+        <strong>{{ roleLabel }}</strong>
+
+        <span>
+          {{ roleDescription }}
+        </span>
+      </div>
+    </div>
+
     <!-- Loading -->
-    <div v-if="loading" class="state-message">
+    <div
+      v-if="loading"
+      class="state-message"
+    >
+      <div class="spinner"></div>
       Loading inventory...
     </div>
 
     <!-- Error -->
-    <div v-else-if="error" class="error-message">
-      {{ error }}
+    <div
+      v-else-if="error"
+      class="error-message page-error"
+    >
+      <div>
+        <strong>Unable to load inventory</strong>
+        <span>{{ error }}</span>
+      </div>
+
+      <button
+        type="button"
+        class="retry-button"
+        @click="fetchInventory(currentPage)"
+      >
+        Retry
+      </button>
     </div>
 
-    <!-- Empty State -->
-    <div v-else-if="inventoryItems.length === 0" class="empty-state">
-      <h3>No inventory items found</h3>
-      <p>Click the "+ Add Inventory Item" button to create your first item.</p>
-    </div>
+    <!-- Main Content -->
+    <div v-else>
 
-    <!-- Inventory Table -->
-    <div v-else class="table-container">
-      <table>
-        <thead>
-          <tr>
-            <th>Item Code</th>
-            <th>Name</th>
-            <th>Category</th>
-            <th>Quantity</th>
-            <th>Unit</th>
-            <th>Stock Status</th>
-            <th>Location</th>
-            <th>Supplier</th>
-            <th>Status</th>
-            <th>Actions</th>
-          </tr>
-        </thead>
+      <!-- Summary -->
+      <div class="summary-grid">
 
-        <tbody>
-          <tr
-            v-for="item in inventoryItems"
-            :key="item.id"
-          >
-            <td>{{ item.item_code }}</td>
+        <div class="summary-card">
+          <div class="summary-icon total">
+            INV
+          </div>
 
-            <td>
-              <strong>{{ item.name }}</strong>
-            </td>
+          <div>
+            <span>Total Items</span>
+            <strong>{{ totalInventory }}</strong>
+          </div>
+        </div>
 
-            <td>{{ item.category }}</td>
+        <div class="summary-card">
+          <div class="summary-icon stock">
+            ✓
+          </div>
 
-            <td>{{ item.quantity }}</td>
+          <div>
+            <span>In Stock (this page)</span>
+            <strong>{{ countStockStatus("IN_STOCK") }}</strong>
+          </div>
+        </div>
 
-            <td>{{ item.unit }}</td>
+        <div class="summary-card">
+          <div class="summary-icon low">
+            !
+          </div>
 
-            <td>
-              <span
-                class="stock-badge"
-                :class="getStockStatusClass(item.stock_status)"
+          <div>
+            <span>Low Stock (this page)</span>
+            <strong>{{ countStockStatus("LOW_STOCK") }}</strong>
+          </div>
+        </div>
+
+        <div class="summary-card">
+          <div class="summary-icon out">
+            0
+          </div>
+
+          <div>
+            <span>Out of Stock (this page)</span>
+            <strong>{{ countStockStatus("OUT_OF_STOCK") }}</strong>
+          </div>
+        </div>
+
+      </div>
+
+      <!-- Inventory Table -->
+      <div class="table-card">
+
+        <!-- Table Header -->
+        <div class="table-header">
+
+          <div>
+            <h2>Inventory Items</h2>
+
+            <p>
+              {{ totalInventory }}
+              item{{ totalInventory === 1 ? "" : "s" }}
+              total
+            </p>
+          </div>
+
+          <input
+            v-model="searchQuery"
+            type="text"
+            class="search-input"
+            placeholder="Search inventory..."
+          />
+
+        </div>
+
+        <!-- Table -->
+        <div class="table-wrapper">
+
+          <table>
+
+            <thead>
+              <tr>
+                <th>Item Code</th>
+                <th>Name</th>
+                <th>Category</th>
+                <th>Quantity</th>
+                <th>Unit</th>
+                <th>Stock Status</th>
+                <th>Location</th>
+                <th>Supplier</th>
+                <th>Status</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+
+            <tbody>
+
+              <tr
+                v-for="item in inventoryItems"
+                :key="item.id"
               >
-                {{ formatStockStatus(item.stock_status) }}
-              </span>
-            </td>
 
-            <td>
-              {{ item.storage_location || "—" }}
-            </td>
+                <!-- Item Code -->
+                <td>
+                  <div class="item-code">
+                    {{ item.item_code }}
+                  </div>
+                </td>
 
-            <td>
-              {{ item.supplier || "—" }}
-            </td>
+                <!-- Name -->
+                <td>
+                  <div class="title-cell">
+                    <strong>
+                      {{ item.name }}
+                    </strong>
 
-            <td>
-              <span
-                class="active-badge"
-                :class="item.is_active ? 'active' : 'inactive'"
+                    <span>
+                      {{ truncate(item.description, 50) }}
+                    </span>
+                  </div>
+                </td>
+
+                <!-- Category -->
+                <td>
+                  {{ item.category || "—" }}
+                </td>
+
+                <!-- Quantity -->
+                <td>
+                  <strong>
+                    {{ item.quantity }}
+                  </strong>
+                </td>
+
+                <!-- Unit -->
+                <td>
+                  {{ item.unit || "—" }}
+                </td>
+
+                <!-- Stock Status -->
+                <td>
+                  <span
+                    class="stock-badge"
+                    :class="getStockStatusClass(item.stock_status)"
+                  >
+                    {{ formatStockStatus(item.stock_status) }}
+                  </span>
+                </td>
+
+                <!-- Location -->
+                <td>
+                  <span
+                    v-if="item.storage_location"
+                    class="reference-value"
+                  >
+                    {{ item.storage_location }}
+                  </span>
+
+                  <span
+                    v-else
+                    class="muted"
+                  >
+                    Unassigned
+                  </span>
+                </td>
+
+                <!-- Supplier -->
+                <td>
+                  <span
+                    v-if="item.supplier"
+                    class="reference-value"
+                  >
+                    {{ item.supplier }}
+                  </span>
+
+                  <span
+                    v-else
+                    class="muted"
+                  >
+                    Not specified
+                  </span>
+                </td>
+
+                <!-- Active Status -->
+                <td>
+                  <span
+                    class="active-badge"
+                    :class="item.is_active ? 'active' : 'inactive'"
+                  >
+                    {{ item.is_active ? "Active" : "Inactive" }}
+                  </span>
+                </td>
+
+                <!-- Actions -->
+                <td>
+                  <div class="actions">
+
+                    <button
+                      type="button"
+                      class="action-button view"
+                      @click="viewItem(item)"
+                    >
+                      View
+                    </button>
+
+                    <button
+                      v-if="canEdit"
+                      type="button"
+                      class="action-button edit"
+                      @click="editItem(item)"
+                    >
+                      Edit
+                    </button>
+
+                    <button
+                      v-if="canDelete"
+                      type="button"
+                      class="action-button delete"
+                      @click="deleteItem(item)"
+                    >
+                      Delete
+                    </button>
+
+                    <span
+                      v-if="!canEdit && !canDelete"
+                      class="no-action"
+                    >
+                      View only
+                    </span>
+
+                  </div>
+                </td>
+
+              </tr>
+
+              <!-- Empty Search -->
+              <tr
+                v-if="inventoryItems.length === 0"
               >
-                {{ item.is_active ? "Active" : "Inactive" }}
-              </span>
-            </td>
-
-            <td>
-              <div class="actions">
-                <button
-                  class="view-button"
-                  @click="viewItem(item)"
+                <td
+                  colspan="10"
+                  class="empty-message"
                 >
-                  View
-                </button>
+                  <div class="empty-icon">
+                    INV
+                  </div>
 
-                <button
-                  class="edit-button"
-                  @click="editItem(item)"
-                >
-                  Edit
-                </button>
+                  <strong>
+                    No inventory items found
+                  </strong>
 
-                <button
-                  class="delete-button"
-                  @click="deleteItem(item)"
-                >
-                  Delete
-                </button>
-              </div>
-            </td>
-          </tr>
-        </tbody>
-      </table>
+                  <span>
+                    Try changing your search criteria.
+                  </span>
+                </td>
+              </tr>
+
+            </tbody>
+
+          </table>
+
+        </div>
+
+        <!-- Pagination -->
+        <div
+          v-if="totalInventory > 0"
+          class="pagination-container"
+        >
+          <div class="pagination-info">
+            Showing
+            <strong>{{ showingFrom }}</strong>
+            –
+            <strong>{{ showingTo }}</strong>
+            of
+            <strong>{{ totalInventory }}</strong>
+            items
+          </div>
+
+          <div class="pagination-controls">
+
+            <button
+              type="button"
+              class="pagination-button"
+              :disabled="!hasPreviousPage || loading"
+              @click="goToPreviousPage"
+            >
+              ← Previous
+            </button>
+
+            <button
+              v-for="page in totalPages"
+              :key="page"
+              type="button"
+              class="page-number"
+              :class="{ active: currentPage === page }"
+              :disabled="loading"
+              @click="goToPage(page)"
+            >
+              {{ page }}
+            </button>
+
+            <button
+              type="button"
+              class="pagination-button"
+              :disabled="!hasNextPage || loading"
+              @click="goToNextPage"
+            >
+              Next →
+            </button>
+
+          </div>
+        </div>
+
+      </div>
+
     </div>
 
-    <!-- Add / Edit Modal -->
+    <!-- =========================================================
+         ADD / EDIT MODAL
+    ========================================================== -->
+
     <div
       v-if="showFormModal"
       class="modal-overlay"
       @click.self="closeFormModal"
     >
+
       <div class="modal">
+
+        <!-- Modal Header -->
         <div class="modal-header">
+
           <div>
+            <div class="modal-eyebrow">
+              {{ editingItem ? "UPDATE" : "CREATE" }}
+            </div>
+
             <h2>
-              {{ editingItem ? "Edit Inventory Item" : "Add Inventory Item" }}
+              {{
+                editingItem
+                  ? "Edit Inventory Item"
+                  : "Add Inventory Item"
+              }}
             </h2>
 
             <p>
@@ -141,20 +428,38 @@
           </div>
 
           <button
+            type="button"
             class="close-button"
             @click="closeFormModal"
           >
             ×
           </button>
+
         </div>
 
+        <!-- Technician Notice -->
+        <div
+          v-if="isTechnician && editingItem"
+          class="permission-notice"
+        >
+          <strong>Technician mode</strong>
+
+          <span>
+            You have view-only access to inventory records.
+            Inventory changes are controlled by management.
+          </span>
+        </div>
+
+        <!-- Form -->
         <form @submit.prevent="saveItem">
+
           <div class="form-grid">
 
             <!-- Item Code -->
             <div class="form-group">
+
               <label for="item_code">
-                Item Code <span>*</span>
+                Item Code
               </label>
 
               <input
@@ -163,13 +468,20 @@
                 type="text"
                 placeholder="e.g. INV-001"
                 required
+                :disabled="!canEditItemCode"
               />
+
+              <small v-if="!canEditItemCode">
+                Item code cannot be changed by your role.
+              </small>
+
             </div>
 
             <!-- Name -->
             <div class="form-group">
+
               <label for="name">
-                Item Name <span>*</span>
+                Item Name
               </label>
 
               <input
@@ -178,13 +490,16 @@
                 type="text"
                 placeholder="e.g. Laptop"
                 required
+                :disabled="!canEdit"
               />
+
             </div>
 
             <!-- Category -->
             <div class="form-group">
+
               <label for="category">
-                Category <span>*</span>
+                Category
               </label>
 
               <input
@@ -193,13 +508,16 @@
                 type="text"
                 placeholder="e.g. Electronics"
                 required
+                :disabled="!canEdit"
               />
+
             </div>
 
             <!-- Quantity -->
             <div class="form-group">
+
               <label for="quantity">
-                Quantity <span>*</span>
+                Quantity
               </label>
 
               <input
@@ -208,13 +526,16 @@
                 type="number"
                 min="0"
                 required
+                :disabled="!canEdit"
               />
+
             </div>
 
             <!-- Minimum Stock -->
             <div class="form-group">
+
               <label for="minimum_stock_level">
-                Minimum Stock Level <span>*</span>
+                Minimum Stock Level
               </label>
 
               <input
@@ -223,13 +544,16 @@
                 type="number"
                 min="0"
                 required
+                :disabled="!canEdit"
               />
+
             </div>
 
             <!-- Unit -->
             <div class="form-group">
+
               <label for="unit">
-                Unit <span>*</span>
+                Unit
               </label>
 
               <input
@@ -238,11 +562,14 @@
                 type="text"
                 placeholder="piece"
                 required
+                :disabled="!canEdit"
               />
+
             </div>
 
             <!-- Storage Location -->
             <div class="form-group">
+
               <label for="storage_location">
                 Storage Location
               </label>
@@ -252,11 +579,14 @@
                 v-model="form.storage_location"
                 type="text"
                 placeholder="e.g. Store A"
+                :disabled="!canEdit"
               />
+
             </div>
 
             <!-- Supplier -->
             <div class="form-group">
+
               <label for="supplier">
                 Supplier
               </label>
@@ -266,40 +596,57 @@
                 v-model="form.supplier"
                 type="text"
                 placeholder="e.g. ABC Supplies"
+                :disabled="!canEdit"
               />
+
             </div>
 
             <!-- Stock Status -->
             <div class="form-group">
+
               <label for="stock_status">
-                Stock Status <span>*</span>
+                Stock Status
               </label>
 
               <select
                 id="stock_status"
                 v-model="form.stock_status"
                 required
+                :disabled="!canEdit"
               >
-                <option value="IN_STOCK">In Stock</option>
-                <option value="LOW_STOCK">Low Stock</option>
-                <option value="OUT_OF_STOCK">Out of Stock</option>
+                <option value="IN_STOCK">
+                  In Stock
+                </option>
+
+                <option value="LOW_STOCK">
+                  Low Stock
+                </option>
+
+                <option value="OUT_OF_STOCK">
+                  Out of Stock
+                </option>
               </select>
+
             </div>
 
             <!-- Active -->
             <div class="form-group checkbox-group">
+
               <label>
                 <input
                   v-model="form.is_active"
                   type="checkbox"
+                  :disabled="!canEdit"
                 />
 
                 Active Inventory Item
               </label>
+
             </div>
 
             <!-- Description -->
             <div class="form-group full-width">
+
               <label for="description">
                 Description
               </label>
@@ -309,8 +656,11 @@
                 v-model="form.description"
                 rows="4"
                 placeholder="Enter item description..."
+                :disabled="!canEdit"
               ></textarea>
+
             </div>
+
           </div>
 
           <!-- Form Error -->
@@ -318,11 +668,16 @@
             v-if="formError"
             class="form-error"
           >
-            {{ formError }}
+            <strong>Unable to save</strong>
+
+            <span>
+              {{ formError }}
+            </span>
           </div>
 
-          <!-- Buttons -->
+          <!-- Modal Actions -->
           <div class="modal-actions">
+
             <button
               type="button"
               class="cancel-button"
@@ -332,66 +687,109 @@
             </button>
 
             <button
+              v-if="canEdit"
               type="submit"
               class="save-button"
               :disabled="saving"
             >
-              {{ saving ? "Saving..." : editingItem ? "Update Item" : "Add Item" }}
+              {{
+                saving
+                  ? "Saving..."
+                  : editingItem
+                    ? "Update Item"
+                    : "Add Item"
+              }}
             </button>
+
           </div>
+
         </form>
+
       </div>
+
     </div>
 
-    <!-- View Modal -->
+    <!-- =========================================================
+         VIEW MODAL
+    ========================================================== -->
+
     <div
       v-if="showViewModal"
       class="modal-overlay"
       @click.self="closeViewModal"
     >
+
       <div class="modal view-modal">
+
+        <!-- Header -->
         <div class="modal-header">
+
           <div>
-            <h2>Inventory Item Details</h2>
-            <p>View complete inventory information.</p>
+            <div class="modal-eyebrow">
+              INVENTORY DETAILS
+            </div>
+
+            <h2>
+              Inventory Item Details
+            </h2>
+
+            <p>
+              View complete inventory information.
+            </p>
           </div>
 
           <button
+            type="button"
             class="close-button"
             @click="closeViewModal"
           >
             ×
           </button>
+
         </div>
 
+        <!-- Details -->
         <div
           v-if="selectedItem"
           class="details-grid"
         >
+
           <div class="detail-item">
             <span>Item Code</span>
-            <strong>{{ selectedItem.item_code }}</strong>
+
+            <strong>
+              {{ selectedItem.item_code }}
+            </strong>
           </div>
 
           <div class="detail-item">
             <span>Name</span>
-            <strong>{{ selectedItem.name }}</strong>
+
+            <strong>
+              {{ selectedItem.name }}
+            </strong>
           </div>
 
           <div class="detail-item">
             <span>Category</span>
-            <strong>{{ selectedItem.category }}</strong>
+
+            <strong>
+              {{ selectedItem.category || "—" }}
+            </strong>
           </div>
 
           <div class="detail-item">
             <span>Quantity</span>
+
             <strong>
-              {{ selectedItem.quantity }} {{ selectedItem.unit }}
+              {{ selectedItem.quantity }}
+              {{ selectedItem.unit }}
             </strong>
           </div>
 
           <div class="detail-item">
             <span>Minimum Stock Level</span>
+
             <strong>
               {{ selectedItem.minimum_stock_level }}
             </strong>
@@ -402,14 +800,23 @@
 
             <span
               class="stock-badge"
-              :class="getStockStatusClass(selectedItem.stock_status)"
+              :class="
+                getStockStatusClass(
+                  selectedItem.stock_status
+                )
+              "
             >
-              {{ formatStockStatus(selectedItem.stock_status) }}
+              {{
+                formatStockStatus(
+                  selectedItem.stock_status
+                )
+              }}
             </span>
           </div>
 
           <div class="detail-item">
             <span>Storage Location</span>
+
             <strong>
               {{ selectedItem.storage_location || "—" }}
             </strong>
@@ -417,6 +824,7 @@
 
           <div class="detail-item">
             <span>Supplier</span>
+
             <strong>
               {{ selectedItem.supplier || "—" }}
             </strong>
@@ -425,22 +833,40 @@
           <div class="detail-item">
             <span>Status</span>
 
-            <strong>
-              {{ selectedItem.is_active ? "Active" : "Inactive" }}
-            </strong>
+            <span
+              class="active-badge"
+              :class="
+                selectedItem.is_active
+                  ? 'active'
+                  : 'inactive'
+              "
+            >
+              {{
+                selectedItem.is_active
+                  ? "Active"
+                  : "Inactive"
+              }}
+            </span>
           </div>
 
           <div class="detail-item full-width">
             <span>Description</span>
 
             <p>
-              {{ selectedItem.description || "No description provided." }}
+              {{
+                selectedItem.description ||
+                "No description provided."
+              }}
             </p>
           </div>
+
         </div>
 
+        <!-- View Actions -->
         <div class="modal-actions">
+
           <button
+            type="button"
             class="cancel-button"
             @click="closeViewModal"
           >
@@ -448,339 +874,861 @@
           </button>
 
           <button
-            class="edit-button large-button"
+            v-if="canEdit"
+            type="button"
+            class="edit-large-button"
             @click="editFromView"
           >
             Edit Item
           </button>
+
         </div>
+
       </div>
+
     </div>
+
   </div>
 </template>
 
+
 <script setup>
-import { onMounted, reactive, ref } from "vue";
-import axios from "axios";
+import {
+  computed,
+  onMounted,
+  onUnmounted,
+  reactive,
+  ref,
+  watch
+} from "vue";
+
+import BackToDashboard from "../components/BackToDashboard.vue";
+
+import api from "../api/axios";
+
+import { useAuthStore } from "../stores/auth";
+
+
+/* =========================================================
+   AUTH
+========================================================= */
+
+const authStore = useAuthStore();
+
+const role = computed(() => {
+  return authStore.user?.role || "";
+});
+
+const isAdmin = computed(() => {
+  return role.value === "ADMIN";
+});
+
+const isManager = computed(() => {
+  return role.value === "MANAGER";
+});
+
+const isSupervisor = computed(() => {
+  return role.value === "SUPERVISOR";
+});
+
+const isTechnician = computed(() => {
+  return role.value === "TECHNICIAN";
+});
+
+
+/* =========================================================
+   ROLE INFORMATION
+========================================================= */
+
+const roleLabel = computed(() => {
+
+  switch (role.value) {
+
+    case "ADMIN":
+      return "Administrator";
+
+    case "MANAGER":
+      return "Manager";
+
+    case "SUPERVISOR":
+      return "Supervisor";
+
+    case "TECHNICIAN":
+      return "Technician";
+
+    default:
+      return "User";
+
+  }
+
+});
+
+
+const roleDescription = computed(() => {
+
+  switch (role.value) {
+
+    case "ADMIN":
+      return "Full inventory management access.";
+
+    case "MANAGER":
+      return "Manage inventory, stock levels and suppliers.";
+
+    case "SUPERVISOR":
+      return "Manage operational inventory records.";
+
+    case "TECHNICIAN":
+      return "View inventory items and stock information.";
+
+    default:
+      return "Limited inventory access.";
+
+  }
+
+});
+
+
+const roleInitial = computed(() => {
+
+  return roleLabel.value.charAt(0);
+
+});
+
+
+/* =========================================================
+   PERMISSIONS
+========================================================= */
 
 /*
-|--------------------------------------------------------------------------
-| State
-|--------------------------------------------------------------------------
-*/
+ * Inventory creation.
+ *
+ * Management roles can create inventory.
+ */
+const canCreate = computed(() => {
+
+  return (
+    isAdmin.value ||
+    isManager.value ||
+    isSupervisor.value
+  );
+
+});
+
+
+/*
+ * Inventory editing.
+ *
+ * Technicians are view-only.
+ */
+const canEdit = computed(() => {
+
+  return (
+    isAdmin.value ||
+    isManager.value ||
+    isSupervisor.value
+  );
+
+});
+
+
+/*
+ * Inventory deletion.
+ *
+ * Keep deletion restricted to Admin and Manager.
+ */
+const canDelete = computed(() => {
+
+  return (
+    isAdmin.value ||
+    isManager.value
+  );
+
+});
+
+
+/*
+ * Item code is treated as an identifier.
+ *
+ * It can be created but not changed during
+ * normal editing.
+ */
+const canEditItemCode = computed(() => {
+
+  return (
+    isAdmin.value ||
+    !editingItem.value
+  );
+
+});
+
+
+/* =========================================================
+   STATE
+========================================================= */
 
 const inventoryItems = ref([]);
 
 const loading = ref(false);
+
 const saving = ref(false);
 
 const error = ref("");
+
 const formError = ref("");
 
+const searchQuery = ref("");
+
 const showFormModal = ref(false);
+
 const showViewModal = ref(false);
 
 const editingItem = ref(null);
+
 const selectedItem = ref(null);
 
-/*
-|--------------------------------------------------------------------------
-| Form
-|--------------------------------------------------------------------------
-*/
 
-const emptyForm = () => ({
-  item_code: "",
-  name: "",
-  category: "",
-  description: "",
-  quantity: 0,
-  minimum_stock_level: 0,
-  unit: "piece",
-  storage_location: "",
-  supplier: "",
-  stock_status: "IN_STOCK",
-  is_active: true,
-});
+/* =========================================================
+   PAGINATION
+========================================================= */
 
-const form = reactive(emptyForm());
+const currentPage = ref(1);
+const totalInventory = ref(0);
+const pageSize = 10;
 
-/*
-|--------------------------------------------------------------------------
-| API
-|--------------------------------------------------------------------------
-*/
+const hasNextPage = ref(false);
+const hasPreviousPage = ref(false);
 
-const API_URL = "http://127.0.0.1:8000/api/inventory/";
 
-/*
-|--------------------------------------------------------------------------
-| Authentication
-|--------------------------------------------------------------------------
-*/
+const totalPages = computed(() => {
 
-const getAuthHeaders = () => {
-  const token =
-    localStorage.getItem("access") ||
-    localStorage.getItem("access_token") ||
-    localStorage.getItem("token");
-
-  if (!token) {
-    return {};
+  if (totalInventory.value === 0) {
+    return 1;
   }
 
-  return {
-    Authorization: `Bearer ${token}`,
-  };
-};
+  return Math.ceil(totalInventory.value / pageSize);
 
-/*
-|--------------------------------------------------------------------------
-| Load Inventory
-|--------------------------------------------------------------------------
-*/
+});
 
-const fetchInventory = async () => {
+const showingFrom = computed(() => {
+
+  if (totalInventory.value === 0) {
+    return 0;
+  }
+
+  return (currentPage.value - 1) * pageSize + 1;
+
+});
+
+const showingTo = computed(() => {
+
+  if (totalInventory.value === 0) {
+    return 0;
+  }
+
+  return Math.min(
+    currentPage.value * pageSize,
+    totalInventory.value
+  );
+
+});
+
+
+/* =========================================================
+   FORM
+========================================================= */
+
+const emptyForm = () => ({
+
+  item_code: "",
+
+  name: "",
+
+  category: "",
+
+  description: "",
+
+  quantity: 0,
+
+  minimum_stock_level: 0,
+
+  unit: "piece",
+
+  storage_location: "",
+
+  supplier: "",
+
+  stock_status: "IN_STOCK",
+
+  is_active: true
+
+});
+
+
+const form = reactive(
+  emptyForm()
+);
+
+
+/* =========================================================
+   FETCH INVENTORY
+========================================================= */
+
+async function fetchInventory(page = currentPage.value) {
+
   loading.value = true;
+
   error.value = "";
 
   try {
-    const response = await axios.get(API_URL, {
-      headers: getAuthHeaders(),
-    });
 
-    inventoryItems.value = response.data;
-  } catch (err) {
-    console.error("Failed to load inventory:", err);
+    const params = new URLSearchParams({ page: String(page) });
 
-    if (err.response?.status === 401) {
-      error.value =
-        "Your session has expired or you are not authenticated. Please log in again.";
-    } else {
-      error.value =
-        err.response?.data?.detail ||
-        "Failed to load inventory items.";
+    const query = searchQuery.value.trim();
+
+    if (query) {
+      params.set("search", query);
     }
-  } finally {
+
+    const response =
+      await api.get(
+        `/inventory/?${params.toString()}`
+      );
+
+    if (
+      Array.isArray(
+        response.data
+      )
+    ) {
+
+      inventoryItems.value =
+        response.data;
+
+      totalInventory.value =
+        inventoryItems.value.length;
+
+      hasNextPage.value = false;
+      hasPreviousPage.value = false;
+
+    }
+
+    else if (
+      Array.isArray(
+        response.data?.results
+      )
+    ) {
+
+      inventoryItems.value =
+        response.data.results;
+
+      totalInventory.value =
+        response.data?.count ??
+        inventoryItems.value.length;
+
+      hasNextPage.value =
+        Boolean(response.data?.next);
+
+      hasPreviousPage.value =
+        Boolean(response.data?.previous);
+
+    }
+
+    else {
+
+      inventoryItems.value = [];
+
+      totalInventory.value = 0;
+
+      hasNextPage.value = false;
+      hasPreviousPage.value = false;
+
+    }
+
+    currentPage.value = page;
+
+  }
+
+  catch (err) {
+
+    console.error(
+      "Failed to load inventory:",
+      err
+    );
+
+    error.value =
+      getErrorMessage(
+        err,
+        "Failed to load inventory items."
+      );
+
+  }
+
+  finally {
+
     loading.value = false;
+
   }
-};
 
-/*
-|--------------------------------------------------------------------------
-| Open Add Modal
-|--------------------------------------------------------------------------
-*/
+}
 
-const openAddModal = () => {
-  editingItem.value = null;
-  formError.value = "";
 
-  Object.assign(form, emptyForm());
+/* =========================================================
+   PAGINATION ACTIONS
+========================================================= */
 
-  showFormModal.value = true;
-};
+function goToNextPage() {
 
-/*
-|--------------------------------------------------------------------------
-| Edit Item
-|--------------------------------------------------------------------------
-*/
-
-const editItem = (item) => {
-  editingItem.value = item;
-  formError.value = "";
-
-  Object.assign(form, {
-    item_code: item.item_code || "",
-    name: item.name || "",
-    category: item.category || "",
-    description: item.description || "",
-    quantity: item.quantity ?? 0,
-    minimum_stock_level: item.minimum_stock_level ?? 0,
-    unit: item.unit || "piece",
-    storage_location: item.storage_location || "",
-    supplier: item.supplier || "",
-    stock_status: item.stock_status || "IN_STOCK",
-    is_active: item.is_active ?? true,
-  });
-
-  showFormModal.value = true;
-};
-
-/*
-|--------------------------------------------------------------------------
-| Save Item
-|--------------------------------------------------------------------------
-*/
-
-const saveItem = async () => {
-  saving.value = true;
-  formError.value = "";
-
-  try {
-    const payload = {
-      item_code: form.item_code,
-      name: form.name,
-      category: form.category,
-      description: form.description,
-      quantity: form.quantity,
-      minimum_stock_level: form.minimum_stock_level,
-      unit: form.unit,
-      storage_location: form.storage_location,
-      supplier: form.supplier,
-      stock_status: form.stock_status,
-      is_active: form.is_active,
-    };
-
-    if (editingItem.value) {
-      await axios.put(
-        `${API_URL}${editingItem.value.id}/`,
-        payload,
-        {
-          headers: getAuthHeaders(),
-        }
-      );
-    } else {
-      await axios.post(
-        API_URL,
-        payload,
-        {
-          headers: getAuthHeaders(),
-        }
-      );
-    }
-
-    closeFormModal();
-
-    await fetchInventory();
-  } catch (err) {
-    console.error("Failed to save inventory item:", err);
-
-    if (err.response?.status === 401) {
-      formError.value =
-        "You are not authenticated. Please log in again.";
-    } else if (err.response?.data) {
-      formError.value =
-        typeof err.response.data === "object"
-          ? Object.entries(err.response.data)
-              .map(([field, messages]) => {
-                const message = Array.isArray(messages)
-                  ? messages.join(", ")
-                  : messages;
-
-                return `${field}: ${message}`;
-              })
-              .join(" | ")
-          : "Failed to save inventory item.";
-    } else {
-      formError.value = "Failed to save inventory item.";
-    }
-  } finally {
-    saving.value = false;
-  }
-};
-
-/*
-|--------------------------------------------------------------------------
-| View Item
-|--------------------------------------------------------------------------
-*/
-
-const viewItem = (item) => {
-  selectedItem.value = item;
-  showViewModal.value = true;
-};
-
-/*
-|--------------------------------------------------------------------------
-| Edit From View
-|--------------------------------------------------------------------------
-*/
-
-const editFromView = () => {
-  if (!selectedItem.value) {
+  if (!hasNextPage.value || loading.value) {
     return;
   }
 
-  const item = selectedItem.value;
+  fetchInventory(currentPage.value + 1);
+
+}
+
+function goToPreviousPage() {
+
+  if (!hasPreviousPage.value || loading.value) {
+    return;
+  }
+
+  fetchInventory(currentPage.value - 1);
+
+}
+
+function goToPage(page) {
+
+  if (
+    page < 1 ||
+    page > totalPages.value ||
+    page === currentPage.value ||
+    loading.value
+  ) {
+    return;
+  }
+
+  fetchInventory(page);
+
+}
+
+
+/* =========================================================
+   SEARCH
+========================================================= */
+
+/*
+ * Search is performed server-side (via the `search` query
+ * param) since the inventory list is paginated and a
+ * client-side filter would only ever see the current page's
+ * items. Debounced so we don't fire a request per keystroke.
+ */
+
+let searchDebounceTimer = null;
+
+watch(searchQuery, () => {
+
+  if (searchDebounceTimer) {
+    clearTimeout(searchDebounceTimer);
+  }
+
+  searchDebounceTimer = setTimeout(() => {
+    fetchInventory(1);
+  }, 300);
+
+});
+
+onUnmounted(() => {
+
+  if (searchDebounceTimer) {
+    clearTimeout(searchDebounceTimer);
+  }
+
+});
+
+
+/* =========================================================
+   OPEN ADD MODAL
+========================================================= */
+
+function openAddModal() {
+
+  if (!canCreate.value) {
+
+    return;
+
+  }
+
+  editingItem.value = null;
+
+  formError.value = "";
+
+  Object.assign(
+    form,
+    emptyForm()
+  );
+
+  showFormModal.value = true;
+
+}
+
+
+/* =========================================================
+   EDIT ITEM
+========================================================= */
+
+function editItem(item) {
+
+  if (!canEdit.value) {
+
+    return;
+
+  }
+
+  editingItem.value = item;
+
+  formError.value = "";
+
+  Object.assign(
+    form,
+    {
+
+      item_code:
+        item.item_code || "",
+
+      name:
+        item.name || "",
+
+      category:
+        item.category || "",
+
+      description:
+        item.description || "",
+
+      quantity:
+        item.quantity ?? 0,
+
+      minimum_stock_level:
+        item.minimum_stock_level ?? 0,
+
+      unit:
+        item.unit || "piece",
+
+      storage_location:
+        item.storage_location || "",
+
+      supplier:
+        item.supplier || "",
+
+      stock_status:
+        item.stock_status ||
+        "IN_STOCK",
+
+      is_active:
+        item.is_active ?? true
+
+    }
+  );
+
+  showFormModal.value = true;
+
+}
+
+
+/* =========================================================
+   SAVE ITEM
+========================================================= */
+
+async function saveItem() {
+
+  if (!canEdit.value) {
+
+    formError.value =
+      "You do not have permission to modify inventory.";
+
+    return;
+
+  }
+
+  saving.value = true;
+
+  formError.value = "";
+
+  try {
+
+    const payload = {
+
+      /*
+       * Item code is included on creation.
+       *
+       * During editing we intentionally omit it
+       * because it is treated as an identifier.
+       */
+    };
+
+    if (!editingItem.value) {
+
+      payload.item_code =
+        form.item_code;
+
+    }
+
+    payload.name =
+      form.name;
+
+    payload.category =
+      form.category;
+
+    payload.description =
+      form.description;
+
+    payload.quantity =
+      form.quantity;
+
+    payload.minimum_stock_level =
+      form.minimum_stock_level;
+
+    payload.unit =
+      form.unit;
+
+    payload.storage_location =
+      form.storage_location;
+
+    payload.supplier =
+      form.supplier;
+
+    payload.stock_status =
+      form.stock_status;
+
+    payload.is_active =
+      form.is_active;
+
+
+    /*
+     * CREATE
+     */
+    if (!editingItem.value) {
+
+      await api.post(
+        "/inventory/",
+        payload
+      );
+
+    }
+
+
+    /*
+     * UPDATE
+     */
+    else {
+
+      await api.patch(
+        `/inventory/${editingItem.value.id}/`,
+        payload
+      );
+
+    }
+
+
+    closeFormModal();
+
+    await fetchInventory(currentPage.value);
+
+  }
+
+  catch (err) {
+
+    console.error(
+      "Failed to save inventory item:",
+      err
+    );
+
+    formError.value =
+      getErrorMessage(
+        err,
+        "Failed to save inventory item."
+      );
+
+  }
+
+  finally {
+
+    saving.value = false;
+
+  }
+
+}
+
+
+/* =========================================================
+   VIEW ITEM
+========================================================= */
+
+function viewItem(item) {
+
+  selectedItem.value = item;
+
+  showViewModal.value = true;
+
+}
+
+
+/* =========================================================
+   EDIT FROM VIEW
+========================================================= */
+
+function editFromView() {
+
+  if (!selectedItem.value) {
+
+    return;
+
+  }
+
+  if (!canEdit.value) {
+
+    return;
+
+  }
+
+  const item =
+    selectedItem.value;
 
   closeViewModal();
 
   editItem(item);
-};
 
-/*
-|--------------------------------------------------------------------------
-| Delete Item
-|--------------------------------------------------------------------------
-*/
+}
 
-const deleteItem = async (item) => {
-  const confirmed = window.confirm(
-    `Are you sure you want to delete "${item.name}"?`
-  );
+
+/* =========================================================
+   DELETE ITEM
+========================================================= */
+
+async function deleteItem(item) {
+
+  if (!canDelete.value) {
+
+    return;
+
+  }
+
+  const confirmed =
+    window.confirm(
+      `Are you sure you want to delete "${item.name}"?`
+    );
 
   if (!confirmed) {
+
     return;
+
   }
 
   try {
-    await axios.delete(
-      `${API_URL}${item.id}/`,
-      {
-        headers: getAuthHeaders(),
-      }
+
+    await api.delete(
+      `/inventory/${item.id}/`
     );
 
-    await fetchInventory();
-  } catch (err) {
-    console.error("Failed to delete inventory item:", err);
+    if (
+      inventoryItems.value.length === 1 &&
+      currentPage.value > 1
+    ) {
 
-    if (err.response?.status === 401) {
-      alert("You are not authenticated. Please log in again.");
+      await fetchInventory(currentPage.value - 1);
+
     } else {
-      alert(
-        err.response?.data?.detail ||
-          "Failed to delete inventory item."
-      );
+
+      await fetchInventory(currentPage.value);
+
     }
+
+    if (selectedItem.value?.id === item.id) {
+
+      closeViewModal();
+
+    }
+
   }
-};
 
-/*
-|--------------------------------------------------------------------------
-| Close Form Modal
-|--------------------------------------------------------------------------
-*/
+  catch (err) {
 
-const closeFormModal = () => {
+    console.error(
+      "Failed to delete inventory item:",
+      err
+    );
+
+    window.alert(
+      getErrorMessage(
+        err,
+        "Failed to delete inventory item."
+      )
+    );
+
+  }
+
+}
+
+
+/* =========================================================
+   CLOSE FORM MODAL
+========================================================= */
+
+function closeFormModal() {
+
   showFormModal.value = false;
+
   editingItem.value = null;
+
   formError.value = "";
 
-  Object.assign(form, emptyForm());
-};
+  Object.assign(
+    form,
+    emptyForm()
+  );
 
-/*
-|--------------------------------------------------------------------------
-| Close View Modal
-|--------------------------------------------------------------------------
-*/
+}
 
-const closeViewModal = () => {
+
+/* =========================================================
+   CLOSE VIEW MODAL
+========================================================= */
+
+function closeViewModal() {
+
   showViewModal.value = false;
+
   selectedItem.value = null;
-};
+
+}
+
+
+/* =========================================================
+   STOCK COUNT
+========================================================= */
 
 /*
-|--------------------------------------------------------------------------
-| Stock Status
-|--------------------------------------------------------------------------
-*/
+ * NOTE: this only counts items in the currently loaded page
+ * (see labels in the summary cards). Getting an accurate
+ * count across the entire inventory would require a
+ * dedicated aggregate endpoint from the backend.
+ */
+function countStockStatus(status) {
 
-const formatStockStatus = (status) => {
+  return inventoryItems.value.filter(
+    (item) =>
+      item.stock_status === status
+  ).length;
+
+}
+
+
+/* =========================================================
+   STOCK STATUS FORMAT
+========================================================= */
+
+function formatStockStatus(status) {
+
   switch (status) {
+
     case "IN_STOCK":
       return "In Stock";
 
@@ -791,12 +1739,21 @@ const formatStockStatus = (status) => {
       return "Out of Stock";
 
     default:
-      return status;
-  }
-};
+      return status || "Unknown";
 
-const getStockStatusClass = (status) => {
+  }
+
+}
+
+
+/* =========================================================
+   STOCK STATUS CLASS
+========================================================= */
+
+function getStockStatusClass(status) {
+
   switch (status) {
+
     case "IN_STOCK":
       return "stock-in";
 
@@ -808,136 +1765,435 @@ const getStockStatusClass = (status) => {
 
     default:
       return "";
-  }
-};
 
-/*
-|--------------------------------------------------------------------------
-| Initial Load
-|--------------------------------------------------------------------------
-*/
+  }
+
+}
+
+
+/* =========================================================
+   TRUNCATE
+========================================================= */
+
+function truncate(value, length) {
+
+  if (!value) {
+
+    return "No description";
+
+  }
+
+  if (value.length <= length) {
+
+    return value;
+
+  }
+
+  return (
+    value.substring(0, length) +
+    "..."
+  );
+
+}
+
+
+/* =========================================================
+   ERROR MESSAGE
+========================================================= */
+
+function getErrorMessage(
+  err,
+  fallback = "Something went wrong."
+) {
+
+  const data =
+    err.response?.data;
+
+
+  if (!data) {
+
+    return (
+      err.message ||
+      fallback
+    );
+
+  }
+
+
+  if (data.detail) {
+
+    return data.detail;
+
+  }
+
+
+  if (
+    typeof data === "string"
+  ) {
+
+    return data;
+
+  }
+
+
+  const messages = [];
+
+
+  Object.keys(data).forEach(
+    (field) => {
+
+      const value =
+        data[field];
+
+
+      if (
+        Array.isArray(value)
+      ) {
+
+        messages.push(
+          `${field}: ${value.join(" ")}`
+        );
+
+      }
+
+      else if (
+        typeof value === "object" &&
+        value !== null
+      ) {
+
+        messages.push(
+          `${field}: ${JSON.stringify(value)}`
+        );
+
+      }
+
+      else {
+
+        messages.push(
+          `${field}: ${value}`
+        );
+
+      }
+
+    }
+  );
+
+
+  return (
+    messages.join(" ") ||
+    fallback
+  );
+
+}
+
+
+/* =========================================================
+   INITIAL LOAD
+========================================================= */
 
 onMounted(() => {
-  fetchInventory();
+
+  fetchInventory(1);
+
 });
 </script>
 
+
 <style scoped>
+
 .inventory-page {
-  padding: 24px;
-  width: 100%;
+  padding: 28px;
+  min-height: 100vh;
 }
+
+
+/* =========================================================
+   HEADER
+========================================================= */
 
 .page-header {
   display: flex;
   justify-content: space-between;
-  align-items: center;
-  margin-bottom: 24px;
+  align-items: flex-end;
+  gap: 20px;
+  margin-bottom: 20px;
+}
+
+.eyebrow,
+.modal-eyebrow {
+  color: #2563eb;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  margin-bottom: 6px;
 }
 
 .page-header h1 {
-  margin: 0 0 6px;
-  font-size: 28px;
+  margin: 0;
+  font-size: 30px;
+  font-weight: 750;
+  color: #111827;
 }
 
 .page-header p {
-  margin: 0;
+  margin: 7px 0 0;
   color: #6b7280;
 }
 
-.add-button,
-.save-button {
-  border: none;
-  border-radius: 8px;
-  padding: 11px 18px;
-  cursor: pointer;
-  font-weight: 600;
-}
-
 .add-button {
+  border: none;
   background: #2563eb;
   color: white;
+  padding: 12px 18px;
+  border-radius: 9px;
+  cursor: pointer;
+  font-weight: 700;
+  transition: 0.2s;
+  box-shadow:
+    0 4px 12px
+    rgba(37, 99, 235, 0.18);
 }
 
-.add-button:hover,
-.save-button:hover {
-  opacity: 0.9;
+.add-button:hover {
+  background: #1d4ed8;
+  transform: translateY(-1px);
 }
 
-.table-container {
-  background: white;
-  border-radius: 12px;
-  overflow-x: auto;
-  border: 1px solid #e5e7eb;
+
+/* =========================================================
+   ROLE BANNER
+========================================================= */
+
+.role-banner {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  background: #eff6ff;
+  border: 1px solid #dbeafe;
+  border-radius: 10px;
+  padding: 12px 15px;
+  margin-bottom: 22px;
 }
 
-table {
-  width: 100%;
-  border-collapse: collapse;
-  min-width: 1100px;
+.role-icon {
+  width: 38px;
+  height: 38px;
+  border-radius: 9px;
+  background: #2563eb;
+  color: white;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: 800;
 }
 
-th,
-td {
-  padding: 14px 16px;
-  text-align: left;
-  border-bottom: 1px solid #e5e7eb;
-}
-
-th {
-  background: #f9fafb;
-  font-size: 13px;
-  color: #4b5563;
-}
-
-td {
+.role-banner strong {
+  display: block;
+  color: #1e3a8a;
   font-size: 14px;
 }
 
-.actions {
-  display: flex;
-  gap: 6px;
-}
-
-.actions button {
-  border: none;
-  border-radius: 6px;
-  padding: 7px 10px;
-  cursor: pointer;
+.role-banner span {
+  display: block;
+  color: #4b5563;
   font-size: 12px;
-  font-weight: 600;
+  margin-top: 2px;
 }
 
-.view-button {
-  background: #e0f2fe;
-  color: #0369a1;
+
+/* =========================================================
+   SUMMARY
+========================================================= */
+
+.summary-grid {
+  display: grid;
+  grid-template-columns:
+    repeat(4, 1fr);
+  gap: 16px;
+  margin-bottom: 24px;
 }
 
-.edit-button {
+.summary-card {
+  background: white;
+  padding: 18px;
+  border-radius: 12px;
+  box-shadow:
+    0 2px 10px
+    rgba(0, 0, 0, 0.06);
+  display: flex;
+  align-items: center;
+  gap: 13px;
+}
+
+.summary-icon {
+  width: 42px;
+  height: 42px;
+  border-radius: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  font-weight: 800;
+}
+
+.summary-icon.total {
+  background: #eef2ff;
+  color: #4338ca;
+}
+
+.summary-icon.stock {
+  background: #dcfce7;
+  color: #166534;
+}
+
+.summary-icon.low {
   background: #fef3c7;
   color: #92400e;
 }
 
-.delete-button {
+.summary-icon.out {
   background: #fee2e2;
-  color: #b91c1c;
+  color: #991b1b;
 }
 
-.large-button {
-  padding: 10px 18px;
-  border: none;
-  border-radius: 7px;
-  cursor: pointer;
-  font-weight: 600;
+.summary-card span {
+  display: block;
+  color: #6b7280;
+  font-size: 13px;
+  margin-bottom: 5px;
 }
+
+.summary-card strong {
+  font-size: 25px;
+  color: #111827;
+}
+
+
+/* =========================================================
+   TABLE
+========================================================= */
+
+.table-card {
+  background: white;
+  border-radius: 12px;
+  padding: 20px;
+  box-shadow:
+    0 2px 10px
+    rgba(0, 0, 0, 0.06);
+}
+
+.table-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 20px;
+  margin-bottom: 18px;
+}
+
+.table-header h2 {
+  margin: 0;
+  font-size: 18px;
+  color: #111827;
+}
+
+.table-header p {
+  margin: 4px 0 0;
+  color: #9ca3af;
+  font-size: 12px;
+}
+
+.search-input {
+  width: 280px;
+  padding: 10px 12px;
+  border: 1px solid #d1d5db;
+  border-radius: 8px;
+  font: inherit;
+  outline: none;
+}
+
+.search-input:focus {
+  border-color: #2563eb;
+  box-shadow:
+    0 0 0 3px
+    rgba(37, 99, 235, 0.08);
+}
+
+.table-wrapper {
+  overflow-x: auto;
+}
+
+table {
+  width: 100%;
+  min-width: 1200px;
+  border-collapse: collapse;
+}
+
+th,
+td {
+  padding: 13px;
+  text-align: left;
+  border-bottom: 1px solid #e5e7eb;
+  white-space: nowrap;
+}
+
+th {
+  font-size: 12px;
+  color: #6b7280;
+  background: #f9fafb;
+  font-weight: 700;
+}
+
+td {
+  font-size: 13px;
+  color: #374151;
+}
+
+tbody tr:hover {
+  background: #fafafa;
+}
+
+.item-code {
+  font-weight: 750;
+  color: #1d4ed8;
+}
+
+.title-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  max-width: 230px;
+  white-space: normal;
+}
+
+.title-cell strong {
+  color: #111827;
+}
+
+.title-cell span {
+  color: #9ca3af;
+  font-size: 11px;
+}
+
+.reference-value {
+  color: #374151;
+}
+
+.muted {
+  color: #9ca3af;
+}
+
+
+/* =========================================================
+   BADGES
+========================================================= */
 
 .stock-badge,
 .active-badge {
   display: inline-block;
   padding: 5px 9px;
   border-radius: 999px;
-  font-size: 12px;
-  font-weight: 600;
+  font-size: 11px;
+  font-weight: 700;
 }
 
 .stock-in {
@@ -952,7 +2208,7 @@ td {
 
 .stock-out {
   background: #fee2e2;
-  color: #b91c1c;
+  color: #991b1b;
 }
 
 .active {
@@ -965,28 +2221,228 @@ td {
   color: #374151;
 }
 
-.state-message,
-.empty-state,
-.error-message {
-  padding: 40px;
-  text-align: center;
-  border-radius: 10px;
+
+/* =========================================================
+   ACTIONS
+========================================================= */
+
+.actions {
+  display: flex;
+  align-items: center;
+  gap: 5px;
 }
 
-.empty-state {
+.action-button {
+  border: none;
+  padding: 7px 10px;
+  border-radius: 6px;
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.action-button.view {
+  background: #e0f2fe;
+  color: #0369a1;
+}
+
+.action-button.view:hover {
+  background: #bae6fd;
+}
+
+.action-button.edit {
+  background: #fef3c7;
+  color: #92400e;
+}
+
+.action-button.edit:hover {
+  background: #fde68a;
+}
+
+.action-button.delete {
+  background: #fee2e2;
+  color: #991b1b;
+}
+
+.action-button.delete:hover {
+  background: #fecaca;
+}
+
+.no-action {
+  color: #9ca3af;
+  font-size: 11px;
+}
+
+
+/* =========================================================
+   STATES
+========================================================= */
+
+.state-message {
+  background: white;
+  border-radius: 12px;
+  padding: 60px;
+  text-align: center;
+  color: #6b7280;
+  box-shadow:
+    0 2px 10px
+    rgba(0, 0, 0, 0.06);
+}
+
+.spinner {
+  width: 28px;
+  height: 28px;
+  border: 3px solid #dbeafe;
+  border-top-color: #2563eb;
+  border-radius: 50%;
+  margin: 0 auto 12px;
+  animation: spin 0.8s linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.error-message {
+  border-radius: 9px;
+  padding: 13px 15px;
+  background: #fee2e2;
+  color: #991b1b;
+}
+
+.page-error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.page-error strong,
+.page-error span {
+  display: block;
+}
+
+.page-error span {
+  font-size: 13px;
+  margin-top: 3px;
+}
+
+.retry-button {
+  border: none;
+  background: white;
+  color: #991b1b;
+  padding: 7px 11px;
+  border-radius: 6px;
+  cursor: pointer;
+  font-weight: 700;
+}
+
+
+/* =========================================================
+   EMPTY
+========================================================= */
+
+.empty-message {
+  text-align: center;
+  padding: 55px !important;
+  color: #6b7280;
+}
+
+.empty-message strong,
+.empty-message span {
+  display: block;
+}
+
+.empty-message span {
+  margin-top: 5px;
+  font-size: 12px;
+}
+
+.empty-icon {
+  width: 45px;
+  height: 45px;
+  margin: 0 auto 10px;
+  border-radius: 10px;
+  background: #f3f4f6;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #9ca3af;
+  font-weight: 800;
+}
+
+
+/* =========================================================
+   PAGINATION
+========================================================= */
+
+.pagination-container {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 20px;
+  margin-top: 20px;
+  padding-top: 18px;
+  border-top: 1px solid #e5e7eb;
+}
+
+.pagination-info {
+  color: #6b7280;
+  font-size: 13px;
+}
+
+.pagination-info strong {
+  color: #111827;
+}
+
+.pagination-controls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.pagination-button,
+.page-number {
+  border: 1px solid #d1d5db;
+  background: white;
+  color: #374151;
+  min-height: 36px;
+  border-radius: 7px;
+  padding: 7px 12px;
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.pagination-button:hover:not(:disabled),
+.page-number:hover:not(:disabled) {
   background: #f9fafb;
 }
 
-.error-message,
-.form-error {
-  color: #b91c1c;
-  background: #fee2e2;
+.page-number.active {
+  background: #2563eb;
+  border-color: #2563eb;
+  color: white;
 }
+
+.pagination-button:disabled,
+.page-number:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+
+/* =========================================================
+   MODAL
+========================================================= */
 
 .modal-overlay {
   position: fixed;
   inset: 0;
-  background: rgba(0, 0, 0, 0.45);
+  background: rgba(17, 24, 39, 0.55);
   display: flex;
   justify-content: center;
   align-items: center;
@@ -995,74 +2451,109 @@ td {
 }
 
 .modal {
-  background: white;
   width: 100%;
-  max-width: 800px;
-  max-height: 90vh;
+  max-width: 850px;
+  max-height: 92vh;
   overflow-y: auto;
+  background: white;
   border-radius: 14px;
-  padding: 24px;
+  padding: 25px;
+  box-shadow:
+    0 20px 50px
+    rgba(0, 0, 0, 0.18);
 }
 
 .view-modal {
-  max-width: 700px;
+  max-width: 750px;
 }
 
 .modal-header {
   display: flex;
   justify-content: space-between;
   align-items: flex-start;
-  margin-bottom: 24px;
+  gap: 20px;
+  margin-bottom: 20px;
 }
 
 .modal-header h2 {
-  margin: 0 0 5px;
+  margin: 0;
+  color: #111827;
 }
 
 .modal-header p {
-  margin: 0;
+  margin: 5px 0 0;
   color: #6b7280;
+  font-size: 13px;
 }
 
 .close-button {
   border: none;
   background: transparent;
-  font-size: 28px;
-  cursor: pointer;
   color: #6b7280;
+  font-size: 29px;
+  line-height: 1;
+  cursor: pointer;
 }
 
-.form-grid,
-.details-grid {
+.close-button:hover {
+  color: #111827;
+}
+
+
+/* =========================================================
+   PERMISSION NOTICE
+========================================================= */
+
+.permission-notice {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  background: #eff6ff;
+  border: 1px solid #dbeafe;
+  color: #1e40af;
+  padding: 12px 14px;
+  border-radius: 8px;
+  margin-bottom: 18px;
+  font-size: 12px;
+}
+
+.permission-notice strong {
+  font-size: 13px;
+}
+
+
+/* =========================================================
+   FORM
+========================================================= */
+
+.form-grid {
   display: grid;
-  grid-template-columns: repeat(2, 1fr);
-  gap: 18px;
+  grid-template-columns:
+    repeat(2, 1fr);
+  gap: 16px;
 }
 
 .form-group {
   display: flex;
   flex-direction: column;
-  gap: 7px;
+  gap: 6px;
+  margin-bottom: 16px;
 }
 
 .form-group label {
-  font-weight: 600;
-  font-size: 14px;
-}
-
-.form-group label span {
-  color: #dc2626;
+  font-size: 13px;
+  font-weight: 700;
+  color: #374151;
 }
 
 .form-group input,
 .form-group select,
 .form-group textarea {
-  width: 100%;
-  box-sizing: border-box;
+  padding: 10px 12px;
   border: 1px solid #d1d5db;
   border-radius: 7px;
-  padding: 10px 12px;
-  font-size: 14px;
+  font: inherit;
+  box-sizing: border-box;
   outline: none;
 }
 
@@ -1070,11 +2561,36 @@ td {
 .form-group select:focus,
 .form-group textarea:focus {
   border-color: #2563eb;
+  box-shadow:
+    0 0 0 3px
+    rgba(37, 99, 235, 0.08);
+}
+
+.form-group input:disabled,
+.form-group select:disabled,
+.form-group textarea:disabled {
+  background: #f3f4f6;
+  color: #6b7280;
+  cursor: not-allowed;
+}
+
+.form-group textarea {
+  resize: vertical;
+}
+
+.form-group small {
+  color: #9ca3af;
+  font-size: 10px;
 }
 
 .full-width {
   grid-column: 1 / -1;
 }
+
+
+/* =========================================================
+   CHECKBOX
+========================================================= */
 
 .checkbox-group {
   justify-content: center;
@@ -1082,36 +2598,78 @@ td {
 
 .checkbox-group label {
   display: flex;
-  gap: 8px;
   align-items: center;
+  gap: 8px;
+  cursor: pointer;
 }
 
-.form-error {
-  margin-top: 18px;
-  padding: 12px;
-  border-radius: 7px;
+.checkbox-group input {
+  width: auto;
 }
+
+
+/* =========================================================
+   FORM ERROR
+========================================================= */
+
+.form-error {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 12px;
+  border-radius: 8px;
+  background: #fee2e2;
+  color: #991b1b;
+  margin-top: 4px;
+  font-size: 12px;
+}
+
+.form-error strong {
+  font-size: 13px;
+}
+
+
+/* =========================================================
+   MODAL BUTTONS
+========================================================= */
 
 .modal-actions {
   display: flex;
   justify-content: flex-end;
   gap: 10px;
-  margin-top: 24px;
+  margin-top: 20px;
+  padding-top: 18px;
+  border-top: 1px solid #e5e7eb;
 }
 
 .cancel-button {
   border: 1px solid #d1d5db;
   background: white;
   color: #374151;
-  border-radius: 7px;
   padding: 10px 18px;
+  border-radius: 7px;
   cursor: pointer;
   font-weight: 600;
 }
 
-.save-button {
+.cancel-button:hover {
+  background: #f9fafb;
+}
+
+.save-button,
+.edit-large-button {
+  border: none;
   background: #2563eb;
   color: white;
+  padding: 10px 20px;
+  border-radius: 7px;
+  cursor: pointer;
+  font-weight: 700;
+}
+
+.save-button:hover,
+.edit-large-button:hover {
+  background: #1d4ed8;
 }
 
 .save-button:disabled {
@@ -1119,30 +2677,82 @@ td {
   cursor: not-allowed;
 }
 
+
+/* =========================================================
+   DETAILS
+========================================================= */
+
+.details-grid {
+  display: grid;
+  grid-template-columns:
+    repeat(2, 1fr);
+  gap: 14px;
+}
+
 .detail-item {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  padding: 12px;
+  padding: 13px;
   background: #f9fafb;
   border-radius: 8px;
 }
 
-.detail-item span:first-child {
-  font-size: 12px;
+.detail-item > span:first-child {
+  font-size: 11px;
   color: #6b7280;
+  font-weight: 600;
+}
+
+.detail-item strong {
+  color: #111827;
 }
 
 .detail-item p {
   margin: 0;
+  color: #374151;
   line-height: 1.6;
 }
 
-@media (max-width: 768px) {
+
+/* =========================================================
+   RESPONSIVE
+========================================================= */
+
+@media (max-width: 1000px) {
+
+  .summary-grid {
+    grid-template-columns:
+      repeat(2, 1fr);
+  }
+
+}
+
+
+@media (max-width: 750px) {
+
+  .inventory-page {
+    padding: 16px;
+  }
+
   .page-header {
     flex-direction: column;
-    align-items: flex-start;
-    gap: 16px;
+    align-items: stretch;
+  }
+
+  .table-header {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .search-input {
+    width: 100%;
+    box-sizing: border-box;
+  }
+
+  .pagination-controls {
+    justify-content: center;
+    flex-wrap: wrap;
   }
 
   .form-grid,
@@ -1153,5 +2763,28 @@ td {
   .full-width {
     grid-column: auto;
   }
+
 }
+
+
+@media (max-width: 500px) {
+
+  .summary-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .modal {
+    padding: 18px;
+  }
+
+  .modal-actions {
+    flex-direction: column-reverse;
+  }
+
+  .modal-actions button {
+    width: 100%;
+  }
+
+}
+
 </style>

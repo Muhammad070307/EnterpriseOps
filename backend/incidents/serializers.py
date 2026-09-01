@@ -7,26 +7,41 @@ from .models import Incident
 class IncidentSerializer(serializers.ModelSerializer):
     class Meta:
         model = Incident
+
         fields = "__all__"
+
         read_only_fields = (
             "created_at",
             "updated_at",
+            "reported_by",
         )
 
     def validate(self, attrs):
         status = attrs.get(
             "status",
-            getattr(self.instance, "status", Incident.Status.REPORTED),
+            getattr(
+                self.instance,
+                "status",
+                Incident.Status.REPORTED,
+            ),
         )
 
         is_resolved = attrs.get(
             "is_resolved",
-            getattr(self.instance, "is_resolved", False),
+            getattr(
+                self.instance,
+                "is_resolved",
+                False,
+            ),
         )
 
         resolved_at = attrs.get(
             "resolved_at",
-            getattr(self.instance, "resolved_at", None),
+            getattr(
+                self.instance,
+                "resolved_at",
+                None,
+            ),
         )
 
         # A resolved incident must have a resolution timestamp.
@@ -44,7 +59,7 @@ class IncidentSerializer(serializers.ModelSerializer):
                 }
             )
 
-        # A resolved incident should have RESOLVED or CLOSED status.
+        # A resolved incident must have RESOLVED or CLOSED status.
         if is_resolved and status not in (
             Incident.Status.RESOLVED,
             Incident.Status.CLOSED,
@@ -59,3 +74,32 @@ class IncidentSerializer(serializers.ModelSerializer):
             )
 
         return attrs
+
+    def create(self, validated_data):
+        request = self.context.get("request")
+
+        if not request or not request.user.is_authenticated:
+            raise serializers.ValidationError(
+                {
+                    "reported_by": (
+                        "An authenticated user is required "
+                        "to report an incident."
+                    )
+                }
+            )
+
+        try:
+            employee = request.user.employee_profile
+        except Exception:
+            raise serializers.ValidationError(
+                {
+                    "reported_by": (
+                        "The authenticated user does not have "
+                        "an employee profile."
+                    )
+                }
+            )
+
+        validated_data["reported_by"] = employee
+
+        return super().create(validated_data)

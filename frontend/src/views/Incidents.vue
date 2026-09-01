@@ -1,42 +1,559 @@
+<script setup>
+import { computed, onMounted, onUnmounted, reactive, ref, watch } from "vue";
+import BackToDashboard from "../components/BackToDashboard.vue";
+import api from "../api/axios";
+
+const incidents = ref([]);
+const loading = ref(false);
+const saving = ref(false);
+
+const error = ref("");
+const formError = ref("");
+const searchQuery = ref("");
+
+const showFormModal = ref(false);
+const showViewModal = ref(false);
+
+const editingIncident = ref(null);
+const selectedIncident = ref(null);
+
+/*
+|--------------------------------------------------------------------------
+| PAGINATION
+|--------------------------------------------------------------------------
+*/
+
+const currentPage = ref(1);
+const totalIncidents = ref(0);
+const pageSize = 10;
+
+const hasNextPage = ref(false);
+const hasPreviousPage = ref(false);
+
+const totalPages = computed(() => {
+  if (totalIncidents.value === 0) {
+    return 1;
+  }
+
+  return Math.ceil(totalIncidents.value / pageSize);
+});
+
+const showingFrom = computed(() => {
+  if (totalIncidents.value === 0) {
+    return 0;
+  }
+
+  return (currentPage.value - 1) * pageSize + 1;
+});
+
+const showingTo = computed(() => {
+  if (totalIncidents.value === 0) {
+    return 0;
+  }
+
+  return Math.min(
+    currentPage.value * pageSize,
+    totalIncidents.value
+  );
+});
+
+const emptyForm = () => ({
+  incident_number: "",
+  title: "",
+  description: "",
+  severity: "MEDIUM",
+  incident_type: "",
+  status: "REPORTED",
+  occurred_at: "",
+  reported_by: "",
+  equipment: "",
+  is_resolved: false,
+  resolution_notes: "",
+});
+
+const form = reactive(emptyForm());
+
+// Some APIs return related fields as a bare id (5) and others as a
+// nested object ({ id: 5, name: "..." }). Normalize either shape to
+// a plain id so number inputs and payloads never receive an object.
+function extractId(value) {
+  if (value === null || value === undefined || value === "") {
+    return "";
+  }
+
+  if (typeof value === "object") {
+    return value.id ?? "";
+  }
+
+  return value;
+}
+
+function getListData(response) {
+  if (Array.isArray(response.data)) {
+    return response.data;
+  }
+
+  return response.data?.results || [];
+}
+
+function getErrorMessage(err, fallback) {
+  if (err.response?.status === 401) {
+    return "Your session has expired or you are not authenticated. Please log in again.";
+  }
+
+  const data = err.response?.data;
+
+  if (!data) {
+    return fallback;
+  }
+
+  if (typeof data === "string") {
+    return data;
+  }
+
+  if (data.detail) {
+    return data.detail;
+  }
+
+  if (typeof data === "object") {
+    const messages = Object.entries(data).map(([field, value]) => {
+      const message = Array.isArray(value)
+        ? value.join(", ")
+        : String(value);
+
+      return `${field}: ${message}`;
+    });
+
+    if (messages.length) {
+      return messages.join(" | ");
+    }
+  }
+
+  return fallback;
+}
+
+/*
+|--------------------------------------------------------------------------
+| FETCH INCIDENTS
+|--------------------------------------------------------------------------
+*/
+
+async function fetchIncidents(page = currentPage.value) {
+  loading.value = true;
+  error.value = "";
+
+  try {
+    const params = new URLSearchParams({ page: String(page) });
+
+    const query = searchQuery.value.trim();
+
+    if (query) {
+      params.set("search", query);
+    }
+
+    const response = await api.get(
+      `/incidents/?${params.toString()}`
+    );
+
+    incidents.value = getListData(response);
+
+    totalIncidents.value =
+      response.data?.count ?? incidents.value.length;
+
+    hasNextPage.value = Boolean(response.data?.next);
+    hasPreviousPage.value = Boolean(response.data?.previous);
+
+    currentPage.value = page;
+  } catch (err) {
+    console.error("Failed to load incidents:", err);
+
+    error.value = getErrorMessage(
+      err,
+      "Unable to load incidents."
+    );
+  } finally {
+    loading.value = false;
+  }
+}
+
+/*
+|--------------------------------------------------------------------------
+| PAGINATION ACTIONS
+|--------------------------------------------------------------------------
+*/
+
+function goToNextPage() {
+  if (!hasNextPage.value || loading.value) {
+    return;
+  }
+
+  fetchIncidents(currentPage.value + 1);
+}
+
+function goToPreviousPage() {
+  if (!hasPreviousPage.value || loading.value) {
+    return;
+  }
+
+  fetchIncidents(currentPage.value - 1);
+}
+
+function goToPage(page) {
+  if (
+    page < 1 ||
+    page > totalPages.value ||
+    page === currentPage.value ||
+    loading.value
+  ) {
+    return;
+  }
+
+  fetchIncidents(page);
+}
+
+/*
+|--------------------------------------------------------------------------
+| SEARCH
+|--------------------------------------------------------------------------
+| Search is performed server-side (via the `search` query param) since
+| the incident list is paginated and a client-side filter would only
+| ever see the current page's items. Debounced so we don't fire a
+| request on every keystroke.
+|--------------------------------------------------------------------------
+*/
+
+let searchDebounceTimer = null;
+
+watch(searchQuery, () => {
+  if (searchDebounceTimer) {
+    clearTimeout(searchDebounceTimer);
+  }
+
+  searchDebounceTimer = setTimeout(() => {
+    fetchIncidents(1);
+  }, 300);
+});
+
+onUnmounted(() => {
+  if (searchDebounceTimer) {
+    clearTimeout(searchDebounceTimer);
+  }
+});
+
+function resetForm() {
+  Object.assign(form, emptyForm());
+}
+
+function openCreateModal() {
+  editingIncident.value = null;
+  formError.value = "";
+
+  resetForm();
+
+  showFormModal.value = true;
+}
+
+function openEditModal(incident) {
+  editingIncident.value = incident;
+  formError.value = "";
+
+  Object.assign(form, {
+    incident_number: incident.incident_number || "",
+    title: incident.title || "",
+    description: incident.description || "",
+    severity: incident.severity || "MEDIUM",
+    incident_type: incident.incident_type || "",
+    status: incident.status || "REPORTED",
+    occurred_at: formatDateTimeForInput(
+      incident.occurred_at
+    ),
+    reported_by:
+      extractId(incident.reported_by) ||
+      incident.reported_by_id ||
+      "",
+    equipment:
+      extractId(incident.equipment) ||
+      incident.equipment_id ||
+      "",
+    is_resolved: incident.is_resolved ?? false,
+    resolution_notes:
+      incident.resolution_notes || "",
+  });
+
+  showFormModal.value = true;
+}
+
+function closeFormModal() {
+  showFormModal.value = false;
+  editingIncident.value = null;
+  formError.value = "";
+
+  resetForm();
+}
+
+function openViewModal(incident) {
+  selectedIncident.value = incident;
+  showViewModal.value = true;
+}
+
+function closeViewModal() {
+  showViewModal.value = false;
+  selectedIncident.value = null;
+}
+
+function editFromView() {
+  if (!selectedIncident.value) {
+    return;
+  }
+
+  const incident = selectedIncident.value;
+
+  closeViewModal();
+  openEditModal(incident);
+}
+
+async function saveIncident() {
+  saving.value = true;
+  formError.value = "";
+
+  try {
+    const payload = {
+      incident_number: form.incident_number.trim(),
+      title: form.title.trim(),
+      description: form.description.trim(),
+      severity: form.severity,
+      incident_type: form.incident_type.trim(),
+      status: form.status,
+      occurred_at: form.occurred_at || null,
+      is_resolved: form.is_resolved,
+      resolution_notes: form.resolution_notes.trim(),
+    };
+
+    // Always include these keys (as null when cleared) so that
+    // editing an incident can actually remove a previously-set
+    // reported_by/equipment value instead of silently keeping it.
+    payload.reported_by = form.reported_by
+      ? Number(form.reported_by)
+      : null;
+
+    payload.equipment = form.equipment
+      ? Number(form.equipment)
+      : null;
+
+    if (editingIncident.value) {
+      await api.put(
+        `/incidents/${editingIncident.value.id}/`,
+        payload
+      );
+    } else {
+      await api.post(
+        "/incidents/",
+        payload
+      );
+    }
+
+    closeFormModal();
+
+    await fetchIncidents(currentPage.value);
+  } catch (err) {
+    console.error("Failed to save incident:", err);
+
+    formError.value = getErrorMessage(
+      err,
+      "Unable to save incident. Please try again."
+    );
+  } finally {
+    saving.value = false;
+  }
+}
+
+async function deleteIncident(incident) {
+  const confirmed = window.confirm(
+    `Are you sure you want to delete "${incident.title}"?`
+  );
+
+  if (!confirmed) {
+    return;
+  }
+
+  try {
+    await api.delete(
+      `/incidents/${incident.id}/`
+    );
+
+    if (
+      incidents.value.length === 1 &&
+      currentPage.value > 1
+    ) {
+      await fetchIncidents(currentPage.value - 1);
+    } else {
+      await fetchIncidents(currentPage.value);
+    }
+
+    if (selectedIncident.value?.id === incident.id) {
+      closeViewModal();
+    }
+  } catch (err) {
+    console.error("Failed to delete incident:", err);
+
+    window.alert(
+      getErrorMessage(
+        err,
+        "Unable to delete incident."
+      )
+    );
+  }
+}
+
+function formatStatus(status) {
+  if (!status) {
+    return "Unknown";
+  }
+
+  return String(status)
+    .replaceAll("_", " ")
+    .toLowerCase()
+    .replace(/\b\w/g, (letter) => letter.toUpperCase());
+}
+
+function getStatusClass(status) {
+  if (!status) {
+    return "";
+  }
+
+  return String(status)
+    .toLowerCase()
+    .replaceAll("_", "-");
+}
+
+function getSeverityClass(severity) {
+  if (!severity) {
+    return "";
+  }
+
+  return String(severity)
+    .toLowerCase()
+    .replaceAll("_", "-");
+}
+
+function formatDateTime(value) {
+  if (!value) {
+    return "—";
+  }
+
+  const date = new Date(value);
+
+  if (Number.isNaN(date.getTime())) {
+    return value;
+  }
+
+  return date.toLocaleString();
+}
+
+function formatDateTimeForInput(value) {
+  if (!value) {
+    return "";
+  }
+
+  const date = new Date(value);
+
+  if (Number.isNaN(date.getTime())) {
+    return "";
+  }
+
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  const hours = String(date.getHours()).padStart(2, "0");
+  const minutes = String(date.getMinutes()).padStart(2, "0");
+
+  return `${year}-${month}-${day}T${hours}:${minutes}`;
+}
+
+function getReportedBy(incident) {
+  return (
+    incident.reported_by_name ||
+    incident.reported_by_username ||
+    incident.reported_by ||
+    incident.reported_by_id ||
+    "—"
+  );
+}
+
+function getEquipment(incident) {
+  return (
+    incident.equipment_name ||
+    incident.equipment ||
+    incident.equipment_id ||
+    "—"
+  );
+}
+
+onMounted(() => fetchIncidents(1));
+</script>
+
 <template>
   <div class="incidents-page">
-    <!-- Page Header -->
+    <BackToDashboard />
+
     <div class="page-header">
       <div>
         <h1>Incidents</h1>
-        <p>Report, monitor, and manage workplace incidents.</p>
+        <p>
+          Record, monitor, and manage workplace incidents.
+        </p>
       </div>
 
-      <button class="add-button" @click="openCreateModal">
-        + Report Incident
+      <button
+        class="add-button"
+        type="button"
+        @click="openCreateModal"
+      >
+        + Add Incident
       </button>
     </div>
 
-    <!-- Loading -->
-    <div v-if="loading" class="state-message">
+    <div
+      v-if="loading"
+      class="state-message"
+    >
       Loading incidents...
     </div>
 
-    <!-- Error -->
-    <div v-else-if="error" class="error-message">
-      {{ error }}
+    <div
+      v-else-if="error"
+      class="error-message"
+    >
+      <div>{{ error }}</div>
+
+      <button
+        class="retry-button"
+        type="button"
+        @click="fetchIncidents(currentPage)"
+      >
+        Retry
+      </button>
     </div>
 
-    <!-- Incidents Table -->
-    <div v-else class="table-card">
+    <div
+      v-else
+      class="table-card"
+    >
       <div class="table-header">
         <div>
           <h2>Incident List</h2>
+
           <p class="total-text">
-            Total Incidents: {{ filteredIncidents.length }}
+            Total Incidents:
+            {{ totalIncidents }}
           </p>
         </div>
 
         <input
           v-model="searchQuery"
           type="text"
-          placeholder="Search incidents..."
           class="search-input"
+          placeholder="Search incidents..."
         />
       </div>
 
@@ -49,9 +566,9 @@
               <th>Type</th>
               <th>Severity</th>
               <th>Status</th>
+              <th>Occurred</th>
               <th>Reported By</th>
               <th>Equipment</th>
-              <th>Occurred At</th>
               <th>Resolved</th>
               <th>Actions</th>
             </tr>
@@ -59,51 +576,61 @@
 
           <tbody>
             <tr
-              v-for="incident in filteredIncidents"
+              v-for="incident in incidents"
               :key="incident.id"
             >
               <td>
-                <strong>{{ incident.incident_number }}</strong>
+                <strong>
+                  {{ incident.incident_number || "—" }}
+                </strong>
               </td>
 
-              <td>{{ incident.title }}</td>
+              <td>
+                {{ incident.title || "—" }}
+              </td>
 
-              <td>{{ incident.incident_type }}</td>
+              <td>
+                {{ incident.incident_type || "—" }}
+              </td>
 
               <td>
                 <span
-                  class="badge"
+                  class="severity"
                   :class="getSeverityClass(incident.severity)"
                 >
-                  {{ formatValue(incident.severity) }}
+                  {{ formatStatus(incident.severity) }}
                 </span>
               </td>
 
               <td>
                 <span
-                  class="badge"
+                  class="status"
                   :class="getStatusClass(incident.status)"
                 >
-                  {{ formatValue(incident.status) }}
+                  {{ formatStatus(incident.status) }}
                 </span>
               </td>
 
               <td>
-                {{ getEmployeeName(incident.reported_by) }}
+                {{ formatDateTime(incident.occurred_at) }}
               </td>
 
               <td>
-                {{ getEquipmentName(incident.equipment) }}
+                {{ getReportedBy(incident) }}
               </td>
 
               <td>
-                {{ formatDate(incident.occurred_at) }}
+                {{ getEquipment(incident) }}
               </td>
 
               <td>
                 <span
                   class="resolved-badge"
-                  :class="incident.is_resolved ? 'resolved' : 'unresolved'"
+                  :class="
+                    incident.is_resolved
+                      ? 'resolved'
+                      : 'unresolved'
+                  "
                 >
                   {{ incident.is_resolved ? "Yes" : "No" }}
                 </span>
@@ -111,7 +638,16 @@
 
               <td class="actions-cell">
                 <button
+                  class="action-button view"
+                  type="button"
+                  @click="openViewModal(incident)"
+                >
+                  View
+                </button>
+
+                <button
                   class="action-button edit"
+                  type="button"
                   @click="openEditModal(incident)"
                 >
                   Edit
@@ -119,28 +655,80 @@
 
                 <button
                   class="action-button delete"
-                  @click="deleteIncident(incident.id)"
+                  type="button"
+                  @click="deleteIncident(incident)"
                 >
                   Delete
                 </button>
               </td>
             </tr>
 
-            <tr v-if="filteredIncidents.length === 0">
-              <td colspan="10" class="empty-message">
+            <tr v-if="incidents.length === 0">
+              <td
+                colspan="10"
+                class="empty-message"
+              >
                 No incidents found.
               </td>
             </tr>
           </tbody>
         </table>
       </div>
+
+      <!-- Pagination -->
+      <div
+        v-if="totalIncidents > 0"
+        class="pagination-container"
+      >
+        <div class="pagination-info">
+          Showing
+          <strong>{{ showingFrom }}</strong>
+          –
+          <strong>{{ showingTo }}</strong>
+          of
+          <strong>{{ totalIncidents }}</strong>
+          incidents
+        </div>
+
+        <div class="pagination-controls">
+          <button
+            type="button"
+            class="pagination-button"
+            :disabled="!hasPreviousPage || loading"
+            @click="goToPreviousPage"
+          >
+            ← Previous
+          </button>
+
+          <button
+            v-for="page in totalPages"
+            :key="page"
+            type="button"
+            class="page-number"
+            :class="{ active: currentPage === page }"
+            :disabled="loading"
+            @click="goToPage(page)"
+          >
+            {{ page }}
+          </button>
+
+          <button
+            type="button"
+            class="pagination-button"
+            :disabled="!hasNextPage || loading"
+            @click="goToNextPage"
+          >
+            Next →
+          </button>
+        </div>
+      </div>
     </div>
 
-    <!-- Incident Modal -->
+    <!-- Add / Edit Modal -->
     <div
-      v-if="showModal"
+      v-if="showFormModal"
       class="modal-overlay"
-      @click.self="closeModal"
+      @click.self="closeFormModal"
     >
       <div class="modal">
         <div class="modal-header">
@@ -149,7 +737,7 @@
               {{
                 editingIncident
                   ? "Edit Incident"
-                  : "Report Incident"
+                  : "Add Incident"
               }}
             </h2>
 
@@ -157,15 +745,15 @@
               {{
                 editingIncident
                   ? "Update incident information."
-                  : "Enter the details of the incident."
+                  : "Enter the incident information."
               }}
             </p>
           </div>
 
           <button
-            type="button"
             class="close-button"
-            @click="closeModal"
+            type="button"
+            @click="closeFormModal"
           >
             ×
           </button>
@@ -173,11 +761,13 @@
 
         <form @submit.prevent="saveIncident">
           <div class="form-grid">
-            <!-- Incident Number -->
             <div class="form-group">
-              <label>Incident Number</label>
+              <label for="incident_number">
+                Incident Number
+              </label>
 
               <input
+                id="incident_number"
                 v-model="form.incident_number"
                 type="text"
                 placeholder="e.g. INC-001"
@@ -185,11 +775,13 @@
               />
             </div>
 
-            <!-- Title -->
             <div class="form-group">
-              <label>Title</label>
+              <label for="incident_title">
+                Title
+              </label>
 
               <input
+                id="incident_title"
                 v-model="form.title"
                 type="text"
                 placeholder="Incident title"
@@ -197,11 +789,13 @@
               />
             </div>
 
-            <!-- Incident Type -->
             <div class="form-group">
-              <label>Incident Type</label>
+              <label for="incident_type">
+                Incident Type
+              </label>
 
               <input
+                id="incident_type"
                 v-model="form.incident_type"
                 type="text"
                 placeholder="e.g. Equipment Failure"
@@ -209,11 +803,13 @@
               />
             </div>
 
-            <!-- Severity -->
             <div class="form-group">
-              <label>Severity</label>
+              <label for="severity">
+                Severity
+              </label>
 
               <select
+                id="severity"
                 v-model="form.severity"
                 required
               >
@@ -224,11 +820,13 @@
               </select>
             </div>
 
-            <!-- Status -->
             <div class="form-group">
-              <label>Status</label>
+              <label for="incident_status">
+                Status
+              </label>
 
               <select
+                id="incident_status"
                 v-model="form.status"
                 required
               >
@@ -236,66 +834,56 @@
                 <option value="INVESTIGATING">
                   Investigating
                 </option>
-                <option value="RESOLVED">Resolved</option>
-                <option value="CLOSED">Closed</option>
+                <option value="RESOLVED">
+                  Resolved
+                </option>
+                <option value="CLOSED">
+                  Closed
+                </option>
               </select>
             </div>
 
-            <!-- Occurred At -->
             <div class="form-group">
-              <label>Occurred At</label>
+              <label for="occurred_at">
+                Occurred At
+              </label>
 
               <input
+                id="occurred_at"
                 v-model="form.occurred_at"
                 type="datetime-local"
                 required
               />
             </div>
 
-            <!-- Reported By -->
             <div class="form-group">
-              <label>Reported By</label>
+              <label for="reported_by">
+                Reported By Employee ID
+              </label>
 
-              <select
+              <input
+                id="reported_by"
                 v-model="form.reported_by"
-              >
-                <option :value="null">
-                  Select Employee
-                </option>
-
-                <option
-                  v-for="employee in employees"
-                  :key="employee.id"
-                  :value="employee.id"
-                >
-                  {{ getEmployeeFullName(employee) }}
-                </option>
-              </select>
+                type="number"
+                min="1"
+                placeholder="Employee ID"
+              />
             </div>
 
-            <!-- Equipment -->
             <div class="form-group">
-              <label>Equipment</label>
+              <label for="equipment">
+                Equipment ID
+              </label>
 
-              <select
+              <input
+                id="equipment"
                 v-model="form.equipment"
-              >
-                <option :value="null">
-                  Select Equipment
-                </option>
-
-                <option
-                  v-for="item in equipment"
-                  :key="item.id"
-                  :value="item.id"
-                >
-                  {{ item.equipment_id }} -
-                  {{ item.name }}
-                </option>
-              </select>
+                type="number"
+                min="1"
+                placeholder="Equipment ID"
+              />
             </div>
 
-            <!-- Resolved -->
             <div class="form-group checkbox-group">
               <label>
                 <input
@@ -306,42 +894,35 @@
                 Incident Resolved
               </label>
             </div>
+
+            <div class="form-group full-width">
+              <label for="resolution_notes">
+                Resolution Notes
+              </label>
+
+              <textarea
+                id="resolution_notes"
+                v-model="form.resolution_notes"
+                rows="3"
+                placeholder="Add resolution notes if applicable..."
+              ></textarea>
+            </div>
+
+            <div class="form-group full-width">
+              <label for="description">
+                Description
+              </label>
+
+              <textarea
+                id="description"
+                v-model="form.description"
+                rows="5"
+                placeholder="Describe the incident..."
+                required
+              ></textarea>
+            </div>
           </div>
 
-          <!-- Description -->
-          <div class="form-group">
-            <label>Description</label>
-
-            <textarea
-              v-model="form.description"
-              rows="4"
-              placeholder="Describe what happened..."
-              required
-            ></textarea>
-          </div>
-
-          <!-- Resolution Notes -->
-          <div class="form-group">
-            <label>Resolution Notes</label>
-
-            <textarea
-              v-model="form.resolution_notes"
-              rows="3"
-              placeholder="Describe how the incident was resolved..."
-            ></textarea>
-          </div>
-
-          <!-- Resolved At -->
-          <div class="form-group">
-            <label>Resolved At</label>
-
-            <input
-              v-model="form.resolved_at"
-              type="datetime-local"
-            />
-          </div>
-
-          <!-- Form Error -->
           <div
             v-if="formError"
             class="form-error"
@@ -349,12 +930,11 @@
             {{ formError }}
           </div>
 
-          <!-- Actions -->
           <div class="modal-actions">
             <button
               type="button"
               class="cancel-button"
-              @click="closeModal"
+              @click="closeFormModal"
             >
               Cancel
             </button>
@@ -367,700 +947,199 @@
               {{
                 saving
                   ? "Saving..."
-                  : "Save Incident"
+                  : editingIncident
+                    ? "Update Incident"
+                    : "Save Incident"
               }}
             </button>
           </div>
         </form>
       </div>
     </div>
+
+    <!-- View Modal -->
+    <div
+      v-if="showViewModal"
+      class="modal-overlay"
+      @click.self="closeViewModal"
+    >
+      <div class="modal view-modal">
+        <div class="modal-header">
+          <div>
+            <h2>Incident Details</h2>
+
+            <p>
+              Complete information about this incident.
+            </p>
+          </div>
+
+          <button
+            class="close-button"
+            type="button"
+            @click="closeViewModal"
+          >
+            ×
+          </button>
+        </div>
+
+        <div
+          v-if="selectedIncident"
+          class="details-grid"
+        >
+          <div class="detail-item">
+            <span>Incident Number</span>
+
+            <strong>
+              {{ selectedIncident.incident_number || "—" }}
+            </strong>
+          </div>
+
+          <div class="detail-item">
+            <span>Title</span>
+
+            <strong>
+              {{ selectedIncident.title || "—" }}
+            </strong>
+          </div>
+
+          <div class="detail-item">
+            <span>Incident Type</span>
+
+            <strong>
+              {{ selectedIncident.incident_type || "—" }}
+            </strong>
+          </div>
+
+          <div class="detail-item">
+            <span>Severity</span>
+
+            <span
+              class="severity"
+              :class="
+                getSeverityClass(
+                  selectedIncident.severity
+                )
+              "
+            >
+              {{ formatStatus(selectedIncident.severity) }}
+            </span>
+          </div>
+
+          <div class="detail-item">
+            <span>Status</span>
+
+            <span
+              class="status"
+              :class="
+                getStatusClass(
+                  selectedIncident.status
+                )
+              "
+            >
+              {{ formatStatus(selectedIncident.status) }}
+            </span>
+          </div>
+
+          <div class="detail-item">
+            <span>Occurred At</span>
+
+            <strong>
+              {{ formatDateTime(selectedIncident.occurred_at) }}
+            </strong>
+          </div>
+
+          <div class="detail-item">
+            <span>Reported By</span>
+
+            <strong>
+              {{ getReportedBy(selectedIncident) }}
+            </strong>
+          </div>
+
+          <div class="detail-item">
+            <span>Equipment</span>
+
+            <strong>
+              {{ getEquipment(selectedIncident) }}
+            </strong>
+          </div>
+
+          <div class="detail-item">
+            <span>Resolved</span>
+
+            <strong>
+              {{ selectedIncident.is_resolved ? "Yes" : "No" }}
+            </strong>
+          </div>
+
+          <div class="detail-item full-width">
+            <span>Description</span>
+
+            <p>
+              {{
+                selectedIncident.description ||
+                "No description provided."
+              }}
+            </p>
+          </div>
+
+          <div class="detail-item full-width">
+            <span>Resolution Notes</span>
+
+            <p>
+              {{
+                selectedIncident.resolution_notes ||
+                "No resolution notes."
+              }}
+            </p>
+          </div>
+        </div>
+
+        <div class="modal-actions">
+          <button
+            type="button"
+            class="cancel-button"
+            @click="closeViewModal"
+          >
+            Close
+          </button>
+
+          <button
+            type="button"
+            class="edit-button-large"
+            @click="editFromView"
+          >
+            Edit Incident
+          </button>
+        </div>
+      </div>
+    </div>
   </div>
 </template>
 
-<script setup>
-import {
-  computed,
-  onMounted,
-  reactive,
-  ref,
-} from "vue";
-
-import api from "../api/axios";
-
-
-// ================================
-// STATE
-// ================================
-
-const incidents = ref([]);
-const employees = ref([]);
-const equipment = ref([]);
-
-const loading = ref(false);
-const saving = ref(false);
-
-const error = ref("");
-const formError = ref("");
-
-const searchQuery = ref("");
-
-const showModal = ref(false);
-const editingIncident = ref(null);
-
-
-// ================================
-// FORM
-// ================================
-
-const form = reactive({
-  incident_number: "",
-  title: "",
-  description: "",
-  severity: "MEDIUM",
-  incident_type: "",
-  status: "REPORTED",
-  occurred_at: "",
-  reported_by: null,
-  equipment: null,
-  is_resolved: false,
-  resolution_notes: "",
-  resolved_at: "",
-});
-
-
-// ================================
-// FILTER
-// ================================
-
-const filteredIncidents = computed(() => {
-  const query = searchQuery.value
-    .toLowerCase()
-    .trim();
-
-  if (!query) {
-    return incidents.value;
-  }
-
-  return incidents.value.filter((incident) => {
-    return (
-      incident.incident_number
-        ?.toLowerCase()
-        .includes(query) ||
-
-      incident.title
-        ?.toLowerCase()
-        .includes(query) ||
-
-      incident.incident_type
-        ?.toLowerCase()
-        .includes(query) ||
-
-      incident.severity
-        ?.toLowerCase()
-        .includes(query) ||
-
-      incident.status
-        ?.toLowerCase()
-        .includes(query)
-    );
-  });
-});
-
-
-// ================================
-// RESET FORM
-// ================================
-
-function resetForm() {
-  Object.assign(form, {
-    incident_number: "",
-    title: "",
-    description: "",
-    severity: "MEDIUM",
-    incident_type: "",
-    status: "REPORTED",
-    occurred_at: "",
-    reported_by: null,
-    equipment: null,
-    is_resolved: false,
-    resolution_notes: "",
-    resolved_at: "",
-  });
-}
-
-
-// ================================
-// CREATE MODAL
-// ================================
-
-function openCreateModal() {
-  editingIncident.value = null;
-
-  formError.value = "";
-
-  resetForm();
-
-  showModal.value = true;
-}
-
-
-// ================================
-// EDIT MODAL
-// ================================
-
-function openEditModal(incident) {
-  editingIncident.value = incident;
-
-  formError.value = "";
-
-  Object.assign(form, {
-    incident_number:
-      incident.incident_number || "",
-
-    title:
-      incident.title || "",
-
-    description:
-      incident.description || "",
-
-    severity:
-      incident.severity || "MEDIUM",
-
-    incident_type:
-      incident.incident_type || "",
-
-    status:
-      incident.status || "REPORTED",
-
-    occurred_at:
-      convertToDateTimeLocal(
-        incident.occurred_at
-      ),
-
-    reported_by:
-      incident.reported_by ?? null,
-
-    equipment:
-      incident.equipment ?? null,
-
-    is_resolved:
-      incident.is_resolved || false,
-
-    resolution_notes:
-      incident.resolution_notes || "",
-
-    resolved_at:
-      incident.resolved_at
-        ? convertToDateTimeLocal(
-            incident.resolved_at
-          )
-        : "",
-  });
-
-  showModal.value = true;
-}
-
-
-// ================================
-// CLOSE MODAL
-// ================================
-
-function closeModal() {
-  showModal.value = false;
-
-  formError.value = "";
-
-  editingIncident.value = null;
-}
-
-
-// ================================
-// FETCH INCIDENTS
-// ================================
-
-async function fetchIncidents() {
-  loading.value = true;
-
-  error.value = "";
-
-  try {
-    const response = await api.get(
-      "/incidents/"
-    );
-
-    incidents.value = Array.isArray(
-      response.data
-    )
-      ? response.data
-      : response.data.results || [];
-  } catch (err) {
-    console.error(
-      "Failed to load incidents:",
-      err
-    );
-
-    error.value =
-      "Unable to load incidents.";
-  } finally {
-    loading.value = false;
-  }
-}
-
-
-// ================================
-// FETCH EMPLOYEES
-// ================================
-
-async function fetchEmployees() {
-  try {
-    const response = await api.get(
-      "/employees/"
-    );
-
-    employees.value = Array.isArray(
-      response.data
-    )
-      ? response.data
-      : response.data.results || [];
-  } catch (err) {
-    console.error(
-      "Failed to load employees:",
-      err
-    );
-  }
-}
-
-
-// ================================
-// FETCH EQUIPMENT
-// ================================
-
-async function fetchEquipment() {
-  try {
-    const response = await api.get(
-      "/equipment/"
-    );
-
-    equipment.value = Array.isArray(
-      response.data
-    )
-      ? response.data
-      : response.data.results || [];
-  } catch (err) {
-    console.error(
-      "Failed to load equipment:",
-      err
-    );
-  }
-}
-
-
-// ================================
-// SAVE INCIDENT
-// ================================
-
-async function saveIncident() {
-  saving.value = true;
-
-  formError.value = "";
-
-  try {
-    const payload = {
-      incident_number:
-        form.incident_number,
-
-      title:
-        form.title,
-
-      description:
-        form.description,
-
-      severity:
-        form.severity,
-
-      incident_type:
-        form.incident_type,
-
-      status:
-        form.status,
-
-      occurred_at:
-        convertToApiDateTime(
-          form.occurred_at
-        ),
-
-      reported_by:
-        form.reported_by || null,
-
-      equipment:
-        form.equipment || null,
-
-      is_resolved:
-        form.is_resolved,
-
-      resolution_notes:
-        form.resolution_notes || "",
-
-      resolved_at:
-        form.resolved_at
-          ? convertToApiDateTime(
-              form.resolved_at
-            )
-          : null,
-    };
-
-
-    // EDIT
-    if (editingIncident.value) {
-      const response = await api.put(
-        `/incidents/${editingIncident.value.id}/`,
-        payload
-      );
-
-      const index =
-        incidents.value.findIndex(
-          (item) =>
-            item.id ===
-            editingIncident.value.id
-        );
-
-      if (index !== -1) {
-        incidents.value[index] =
-          response.data;
-      }
-    }
-
-    // CREATE
-    else {
-      const response = await api.post(
-        "/incidents/",
-        payload
-      );
-
-      incidents.value.push(
-        response.data
-      );
-    }
-
-    closeModal();
-
-  } catch (err) {
-    console.error(
-      "Failed to save incident:",
-      err
-    );
-
-    if (err.response?.data) {
-      const data = err.response.data;
-
-      const messages = [];
-
-      Object.keys(data).forEach(
-        (key) => {
-          const value = data[key];
-
-          if (Array.isArray(value)) {
-            messages.push(
-              `${key}: ${value.join(", ")}`
-            );
-          } else {
-            messages.push(
-              `${key}: ${value}`
-            );
-          }
-        }
-      );
-
-      formError.value =
-        messages.join(" | ") ||
-        "Unable to save incident.";
-    } else {
-      formError.value =
-        "Unable to save incident. Please try again.";
-    }
-
-  } finally {
-    saving.value = false;
-  }
-}
-
-
-// ================================
-// DELETE INCIDENT
-// ================================
-
-async function deleteIncident(id) {
-  const confirmed =
-    window.confirm(
-      "Are you sure you want to delete this incident?"
-    );
-
-  if (!confirmed) {
-    return;
-  }
-
-  try {
-    await api.delete(
-      `/incidents/${id}/`
-    );
-
-    incidents.value =
-      incidents.value.filter(
-        (incident) =>
-          incident.id !== id
-      );
-
-  } catch (err) {
-    console.error(
-      "Failed to delete incident:",
-      err
-    );
-
-    window.alert(
-      "Unable to delete incident."
-    );
-  }
-}
-
-
-// ================================
-// EMPLOYEE NAME
-// ================================
-
-function getEmployeeName(employeeId) {
-  if (!employeeId) {
-    return "Unassigned";
-  }
-
-  const employee =
-    employees.value.find(
-      (item) =>
-        item.id === employeeId
-    );
-
-  if (!employee) {
-    return `Employee #${employeeId}`;
-  }
-
-  return getEmployeeFullName(
-    employee
-  );
-}
-
-
-function getEmployeeFullName(employee) {
-  const firstName =
-    employee.first_name || "";
-
-  const lastName =
-    employee.last_name || "";
-
-  const fullName =
-    `${firstName} ${lastName}`.trim();
-
-  return (
-    fullName ||
-    employee.username ||
-    `Employee #${employee.id}`
-  );
-}
-
-
-// ================================
-// EQUIPMENT NAME
-// ================================
-
-function getEquipmentName(
-  equipmentId
-) {
-  if (!equipmentId) {
-    return "None";
-  }
-
-  const item =
-    equipment.value.find(
-      (equipmentItem) =>
-        equipmentItem.id === equipmentId
-    );
-
-  if (!item) {
-    return `Equipment #${equipmentId}`;
-  }
-
-  return (
-    item.equipment_id ||
-    item.name ||
-    `Equipment #${equipmentId}`
-  );
-}
-
-
-// ================================
-// FORMAT VALUE
-// ================================
-
-function formatValue(value) {
-  if (!value) {
-    return "—";
-  }
-
-  return value
-    .replaceAll("_", " ")
-    .toLowerCase()
-    .replace(
-      /\b\w/g,
-      (letter) =>
-        letter.toUpperCase()
-    );
-}
-
-
-// ================================
-// SEVERITY CLASS
-// ================================
-
-function getSeverityClass(
-  severity
-) {
-  if (!severity) {
-    return "";
-  }
-
-  return severity
-    .toLowerCase()
-    .replaceAll("_", "-");
-}
-
-
-// ================================
-// STATUS CLASS
-// ================================
-
-function getStatusClass(status) {
-  if (!status) {
-    return "";
-  }
-
-  return status
-    .toLowerCase()
-    .replaceAll("_", "-");
-}
-
-
-// ================================
-// FORMAT DATE
-// ================================
-
-function formatDate(date) {
-  if (!date) {
-    return "—";
-  }
-
-  try {
-    return new Date(
-      date
-    ).toLocaleString();
-  } catch {
-    return date;
-  }
-}
-
-
-// ================================
-// DATETIME HELPERS
-// ================================
-
-function convertToDateTimeLocal(
-  value
-) {
-  if (!value) {
-    return "";
-  }
-
-  const date = new Date(value);
-
-  if (Number.isNaN(date.getTime())) {
-    return "";
-  }
-
-  const year =
-    date.getFullYear();
-
-  const month =
-    String(
-      date.getMonth() + 1
-    ).padStart(2, "0");
-
-  const day =
-    String(
-      date.getDate()
-    ).padStart(2, "0");
-
-  const hours =
-    String(
-      date.getHours()
-    ).padStart(2, "0");
-
-  const minutes =
-    String(
-      date.getMinutes()
-    ).padStart(2, "0");
-
-  return `${year}-${month}-${day}T${hours}:${minutes}`;
-}
-
-
-function convertToApiDateTime(
-  value
-) {
-  if (!value) {
-    return null;
-  }
-
-  const date = new Date(value);
-
-  if (Number.isNaN(date.getTime())) {
-    return null;
-  }
-
-  return date.toISOString();
-}
-
-
-// ================================
-// INITIAL LOAD
-// ================================
-
-onMounted(async () => {
-  await Promise.all([
-    fetchIncidents(),
-    fetchEmployees(),
-    fetchEquipment(),
-  ]);
-});
-</script>
-
 <style scoped>
 .incidents-page {
+  width: 100%;
   padding: 24px;
-  min-height: 100%;
+  box-sizing: border-box;
 }
 
 .page-header {
   display: flex;
   justify-content: space-between;
   align-items: center;
+  gap: 20px;
   margin-bottom: 24px;
 }
 
 .page-header h1 {
-  margin: 0;
+  margin: 0 0 6px;
   font-size: 28px;
-  color: #111827;
+  color: #0f172a;
 }
 
 .page-header p {
-  margin: 6px 0 0;
+  margin: 0;
   color: #6b7280;
 }
 
@@ -1068,10 +1147,11 @@ onMounted(async () => {
   border: none;
   border-radius: 8px;
   padding: 11px 18px;
-  cursor: pointer;
-  font-weight: 600;
   background: #2563eb;
   color: white;
+  cursor: pointer;
+  font-weight: 600;
+  white-space: nowrap;
 }
 
 .add-button:hover {
@@ -1080,23 +1160,23 @@ onMounted(async () => {
 
 .table-card {
   background: white;
+  border: 1px solid #e5e7eb;
   border-radius: 12px;
   padding: 20px;
-  box-shadow:
-    0 2px 10px
-    rgba(0, 0, 0, 0.06);
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.06);
 }
 
 .table-header {
   display: flex;
   justify-content: space-between;
   align-items: center;
+  gap: 20px;
   margin-bottom: 18px;
 }
 
 .table-header h2 {
   margin: 0;
-  color: #111827;
+  color: #0f172a;
 }
 
 .total-text {
@@ -1111,6 +1191,7 @@ onMounted(async () => {
   border: 1px solid #d1d5db;
   border-radius: 7px;
   outline: none;
+  box-sizing: border-box;
 }
 
 .search-input:focus {
@@ -1123,6 +1204,7 @@ onMounted(async () => {
 
 table {
   width: 100%;
+  min-width: 1300px;
   border-collapse: collapse;
 }
 
@@ -1135,17 +1217,18 @@ td {
 }
 
 th {
-  font-size: 13px;
-  color: #6b7280;
   background: #f9fafb;
+  color: #6b7280;
+  font-size: 13px;
 }
 
 td {
+  color: #334155;
   font-size: 14px;
-  color: #374151;
 }
 
-.badge,
+.status,
+.severity,
 .resolved-badge {
   display: inline-block;
   padding: 5px 9px;
@@ -1154,7 +1237,21 @@ td {
   font-weight: 600;
 }
 
-/* Severity */
+.reported {
+  background: #dbeafe;
+  color: #1d4ed8;
+}
+
+.investigating {
+  background: #fef3c7;
+  color: #92400e;
+}
+
+.resolved,
+.closed {
+  background: #dcfce7;
+  color: #166534;
+}
 
 .low {
   background: #dcfce7;
@@ -1176,36 +1273,10 @@ td {
   color: #991b1b;
 }
 
-/* Status */
-
-.reported {
-  background: #dbeafe;
-  color: #1e40af;
-}
-
-.investigating {
-  background: #fef3c7;
-  color: #92400e;
-}
-
-.resolved {
-  background: #dcfce7;
-  color: #166534;
-}
-
-.closed {
-  background: #e5e7eb;
-  color: #374151;
-}
-
-/* Resolved */
-
 .unresolved {
   background: #fee2e2;
   color: #991b1b;
 }
-
-/* Actions */
 
 .actions-cell {
   white-space: nowrap;
@@ -1217,49 +1288,108 @@ td {
   border-radius: 6px;
   cursor: pointer;
   margin-right: 5px;
-  font-weight: 500;
+  font-size: 12px;
+  font-weight: 600;
 }
 
-.edit {
+.action-button.view {
+  background: #e0f2fe;
+  color: #0369a1;
+}
+
+.action-button.edit {
   background: #e0e7ff;
   color: #3730a3;
 }
 
-.edit:hover {
-  background: #c7d2fe;
-}
-
-.delete {
+.action-button.delete {
   background: #fee2e2;
   color: #991b1b;
 }
-
-.delete:hover {
-  background: #fecaca;
-}
-
-/* States */
 
 .state-message,
 .empty-message {
-  text-align: center;
   padding: 40px;
+  text-align: center;
   color: #6b7280;
 }
 
-.error-message,
-.form-error {
-  padding: 12px;
+.error-message {
+  padding: 18px;
   border-radius: 8px;
   background: #fee2e2;
   color: #991b1b;
+  text-align: center;
 }
 
-.form-error {
-  margin-top: 15px;
+.retry-button {
+  display: block;
+  margin: 12px auto 0;
+  border: none;
+  border-radius: 7px;
+  padding: 9px 16px;
+  background: #2563eb;
+  color: white;
+  cursor: pointer;
+  font-weight: 600;
 }
 
-/* Modal */
+/* Pagination */
+
+.pagination-container {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 20px;
+  margin-top: 20px;
+  padding-top: 18px;
+  border-top: 1px solid #e5e7eb;
+}
+
+.pagination-info {
+  color: #6b7280;
+  font-size: 14px;
+}
+
+.pagination-info strong {
+  color: #0f172a;
+}
+
+.pagination-controls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.pagination-button,
+.page-number {
+  border: 1px solid #d1d5db;
+  background: white;
+  color: #334155;
+  min-height: 36px;
+  border-radius: 7px;
+  padding: 7px 12px;
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.pagination-button:hover:not(:disabled),
+.page-number:hover:not(:disabled) {
+  background: #f1f5f9;
+}
+
+.page-number.active {
+  background: #2563eb;
+  border-color: #2563eb;
+  color: white;
+}
+
+.pagination-button:disabled,
+.page-number:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
 
 .modal-overlay {
   position: fixed;
@@ -1283,20 +1413,25 @@ td {
   box-sizing: border-box;
 }
 
+.view-modal {
+  max-width: 750px;
+}
+
 .modal-header {
   display: flex;
   justify-content: space-between;
   align-items: flex-start;
+  gap: 20px;
   margin-bottom: 22px;
 }
 
 .modal-header h2 {
   margin: 0;
-  color: #111827;
+  color: #0f172a;
 }
 
 .modal-header p {
-  margin: 5px 0 0;
+  margin: 6px 0 0;
   color: #6b7280;
   font-size: 14px;
 }
@@ -1305,17 +1440,13 @@ td {
   border: none;
   background: transparent;
   font-size: 28px;
+  line-height: 1;
   cursor: pointer;
-  color: #6b7280;
+  color: #64748b;
 }
 
-.close-button:hover {
-  color: #111827;
-}
-
-/* Form */
-
-.form-grid {
+.form-grid,
+.details-grid {
   display: grid;
   grid-template-columns: repeat(2, 1fr);
   gap: 16px;
@@ -1325,24 +1456,25 @@ td {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  margin-bottom: 16px;
 }
 
 .form-group label {
   font-size: 14px;
   font-weight: 600;
-  color: #374151;
+  color: #334155;
 }
 
 .form-group input,
 .form-group select,
 .form-group textarea {
+  width: 100%;
+  box-sizing: border-box;
   padding: 10px 12px;
   border: 1px solid #d1d5db;
   border-radius: 7px;
   font: inherit;
-  box-sizing: border-box;
   outline: none;
+  background: white;
 }
 
 .form-group input:focus,
@@ -1361,39 +1493,45 @@ td {
 
 .checkbox-group label {
   display: flex;
-  flex-direction: row;
   align-items: center;
   gap: 8px;
-  cursor: pointer;
 }
 
 .checkbox-group input {
-  width: 16px;
-  height: 16px;
+  width: auto;
 }
 
-/* Modal buttons */
+.full-width {
+  grid-column: 1 / -1;
+}
+
+.form-error {
+  margin-top: 18px;
+  padding: 12px;
+  border-radius: 8px;
+  background: #fee2e2;
+  color: #991b1b;
+}
 
 .modal-actions {
   display: flex;
   justify-content: flex-end;
   gap: 10px;
-  margin-top: 20px;
+  margin-top: 24px;
 }
 
 .cancel-button {
   border: 1px solid #d1d5db;
   background: white;
+  color: #374151;
   padding: 10px 18px;
   border-radius: 7px;
   cursor: pointer;
+  font-weight: 600;
 }
 
-.cancel-button:hover {
-  background: #f9fafb;
-}
-
-.save-button {
+.save-button,
+.edit-button-large {
   border: none;
   background: #2563eb;
   color: white;
@@ -1403,36 +1541,70 @@ td {
   font-weight: 600;
 }
 
-.save-button:hover {
-  background: #1d4ed8;
-}
-
 .save-button:disabled {
   opacity: 0.6;
   cursor: not-allowed;
 }
 
+.detail-item {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 14px;
+  background: #f8fafc;
+  border-radius: 8px;
+  border: 1px solid #e5e7eb;
+}
 
-/* Responsive */
+.detail-item > span:first-child {
+  font-size: 12px;
+  color: #64748b;
+  font-weight: 600;
+}
+
+.detail-item strong {
+  color: #0f172a;
+}
+
+.detail-item p {
+  margin: 0;
+  color: #334155;
+  line-height: 1.6;
+  white-space: pre-wrap;
+}
 
 @media (max-width: 800px) {
+  .incidents-page {
+    padding: 16px;
+  }
+
   .page-header,
-  .table-header {
+  .table-header,
+  .pagination-container {
     flex-direction: column;
     align-items: stretch;
-    gap: 12px;
   }
 
   .search-input {
     width: 100%;
   }
 
-  .form-grid {
+  .pagination-controls {
+    justify-content: center;
+    flex-wrap: wrap;
+  }
+
+  .form-grid,
+  .details-grid {
     grid-template-columns: 1fr;
   }
 
-  .incidents-page {
-    padding: 16px;
+  .full-width {
+    grid-column: auto;
+  }
+
+  .modal {
+    padding: 18px;
   }
 }
 </style>

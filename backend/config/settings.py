@@ -10,9 +10,13 @@ from datetime import timedelta
 import os
 
 from dotenv import load_dotenv
+import dj_database_url
 
 
-# Build paths inside the project like this: BASE_DIR / 'subdir'.
+# ============================================================
+# Base directory and environment
+# ============================================================
+
 BASE_DIR = Path(__file__).resolve().parent.parent
 
 # Load environment variables from backend/.env
@@ -24,6 +28,11 @@ load_dotenv(BASE_DIR / ".env")
 # ============================================================
 
 SECRET_KEY = os.getenv("DJANGO_SECRET_KEY")
+
+if not SECRET_KEY:
+    raise RuntimeError(
+        "DJANGO_SECRET_KEY is not set. Please configure it in your .env file."
+    )
 
 DEBUG = os.getenv("DJANGO_DEBUG", "False").lower() == "true"
 
@@ -39,24 +48,35 @@ ALLOWED_HOSTS = [
 # ============================================================
 
 if not DEBUG:
+    # HTTPS
     SECURE_SSL_REDIRECT = True
+
+    # HTTP Strict Transport Security
     SECURE_HSTS_SECONDS = 31536000
     SECURE_HSTS_INCLUDE_SUBDOMAINS = True
     SECURE_HSTS_PRELOAD = True
 
+    # Secure cookies
     SESSION_COOKIE_SECURE = True
     CSRF_COOKIE_SECURE = True
 
+    # Required when running behind a reverse proxy/load balancer
     SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
 
+    # Additional security
+    SECURE_CONTENT_TYPE_NOSNIFF = True
+    X_FRAME_OPTIONS = "DENY"
 
 # ============================================================
 # Application definition
 # ============================================================
 
 INSTALLED_APPS = [
+    # Third-party
     "rest_framework",
+    "corsheaders",
 
+    # EnterpriseOps applications
     "users",
     "employees",
     "inventory",
@@ -64,8 +84,7 @@ INSTALLED_APPS = [
     "work_orders",
     "incidents",
 
-    "corsheaders",
-
+    # Django
     "django.contrib.admin",
     "django.contrib.auth",
     "django.contrib.contenttypes",
@@ -93,6 +112,10 @@ MIDDLEWARE = [
 ]
 
 
+# ============================================================
+# URL configuration
+# ============================================================
+
 ROOT_URLCONF = "config.urls"
 
 
@@ -116,6 +139,10 @@ TEMPLATES = [
 ]
 
 
+# ============================================================
+# WSGI
+# ============================================================
+
 WSGI_APPLICATION = "config.wsgi.application"
 
 
@@ -123,16 +150,27 @@ WSGI_APPLICATION = "config.wsgi.application"
 # Database
 # ============================================================
 
-DATABASES = {
-    "default": {
-        "ENGINE": "django.db.backends.postgresql",
-        "NAME": "enterpriseops",
-        "USER": "postgres",
-        "PASSWORD": "",
-        "HOST": "localhost",
-        "PORT": "5432",
+DATABASE_URL = os.getenv("DATABASE_URL")
+
+if DATABASE_URL:
+    DATABASES = {
+        "default": dj_database_url.parse(
+            DATABASE_URL,
+            conn_max_age=600,
+            conn_health_checks=True,
+        )
     }
-}
+else:
+    DATABASES = {
+        "default": {
+            "ENGINE": "django.db.backends.postgresql",
+            "NAME": os.getenv("DB_NAME", "enterpriseops"),
+            "USER": os.getenv("DB_USER", "postgres"),
+            "PASSWORD": os.getenv("DB_PASSWORD", ""),
+            "HOST": os.getenv("DB_HOST", "localhost"),
+            "PORT": os.getenv("DB_PORT", "5432"),
+        }
+    }
 
 
 # ============================================================
@@ -186,16 +224,33 @@ USE_TZ = True
 
 STATIC_URL = "static/"
 
+STATIC_ROOT = BASE_DIR / "staticfiles"
+
 
 # ============================================================
 # Email
 # ============================================================
 
-MAILERS = {
-    "default": {
-        "BACKEND": "django.core.mail.backends.console.EmailBackend",
-    },
-}
+# Development:
+#   Uses the console backend so emails appear in the terminal.
+#
+# Production:
+#   Set DJANGO_EMAIL_BACKEND to the SMTP backend in .env/environment.
+
+EMAIL_BACKEND = os.getenv(
+    "DJANGO_EMAIL_BACKEND",
+    "django.core.mail.backends.console.EmailBackend",
+)
+
+EMAIL_HOST = os.getenv("EMAIL_HOST", "")
+EMAIL_PORT = int(os.getenv("EMAIL_PORT", "587"))
+EMAIL_USE_TLS = os.getenv("EMAIL_USE_TLS", "True").lower() == "true"
+EMAIL_HOST_USER = os.getenv("EMAIL_HOST_USER", "")
+EMAIL_HOST_PASSWORD = os.getenv("EMAIL_HOST_PASSWORD", "")
+DEFAULT_FROM_EMAIL = os.getenv(
+    "DEFAULT_FROM_EMAIL",
+    "EnterpriseOps <noreply@example.com>",
+)
 
 
 # ============================================================
@@ -209,6 +264,11 @@ REST_FRAMEWORK = {
     "DEFAULT_PERMISSION_CLASSES": (
         "rest_framework.permissions.IsAuthenticated",
     ),
+
+    "DEFAULT_PAGINATION_CLASS": (
+        "rest_framework.pagination.PageNumberPagination"
+    ),
+    "PAGE_SIZE": 10,
 }
 
 
@@ -232,3 +292,21 @@ CORS_ALLOWED_ORIGINS = [
     "http://localhost:5173",
     "http://127.0.0.1:5173",
 ]
+
+
+# ============================================================
+# CSRF trusted origins
+# ============================================================
+
+CSRF_TRUSTED_ORIGINS = [
+    "http://localhost:5173",
+    "http://127.0.0.1:5173",
+]
+
+
+# ============================================================
+# Default primary key field type
+# ============================================================
+
+DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
+

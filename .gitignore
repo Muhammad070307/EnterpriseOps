@@ -44,3 +44,6 @@ frontend/.env.*
 
 .DS_Store
 Thumbs.db
+# Database backups
+backend/*.dump
+backend/*.backup

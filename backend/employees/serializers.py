@@ -1,3 +1,4 @@
+
 from django.contrib.auth import get_user_model
 from rest_framework import serializers
 
@@ -67,51 +68,134 @@ class EmployeeSerializer(serializers.ModelSerializer):
 
     def validate(self, attrs):
         """
-        Validate username uniqueness while allowing the employee
-        to keep their existing username during an update.
+        Validate username and email uniqueness.
+
+        During an update, the current employee's existing
+        username/email are allowed to remain unchanged.
         """
 
         user_data = attrs.get("user", {})
-        username = user_data.get("username")
 
+        username = user_data.get("username")
+        email = user_data.get("email")
+
+        current_user = None
+
+        if self.instance is not None:
+            current_user = self.instance.user
+
+        # ---------------------------------------------------------
+        # Username uniqueness
+        # ---------------------------------------------------------
         if username:
             existing_user = User.objects.filter(
                 username=username
             ).first()
 
-            if existing_user:
-                # During update, allow the current user's username.
-                if self.instance is None or existing_user != self.instance.user:
-                    raise serializers.ValidationError({
-                        "username": "This username is already in use."
-                    })
+            if existing_user and existing_user != current_user:
+                raise serializers.ValidationError({
+                    "username": "This username is already in use."
+                })
+
+        # ---------------------------------------------------------
+        # Email uniqueness
+        # ---------------------------------------------------------
+        if email:
+            existing_user = User.objects.filter(
+                email__iexact=email
+            ).first()
+
+            if existing_user and existing_user != current_user:
+                raise serializers.ValidationError({
+                    "email": "This email address is already in use."
+                })
+
+        # ---------------------------------------------------------
+        # Employee ID uniqueness
+        # ---------------------------------------------------------
+        employee_id = attrs.get("employee_id")
+
+        if employee_id:
+            existing_employee = Employee.objects.filter(
+                employee_id=employee_id
+            ).first()
+
+            if (
+                existing_employee
+                and existing_employee != self.instance
+            ):
+                raise serializers.ValidationError({
+                    "employee_id": "This employee ID is already in use."
+                })
 
         return attrs
 
     def create(self, validated_data):
+        """
+        Create the User and Employee together.
+        """
+
         user_data = validated_data.pop("user", {})
         password = validated_data.pop("password", None)
 
         username = user_data.get("username")
+        email = user_data.get("email")
 
+        # ---------------------------------------------------------
+        # Required username
+        # ---------------------------------------------------------
         if not username:
             raise serializers.ValidationError({
                 "username": "Username is required."
             })
 
+        # ---------------------------------------------------------
+        # Required email
+        # ---------------------------------------------------------
+        if not email:
+            raise serializers.ValidationError({
+                "email": "Email is required."
+            })
+
+        # ---------------------------------------------------------
+        # Required password
+        # ---------------------------------------------------------
         if not password:
             raise serializers.ValidationError({
                 "password": "Password is required when creating an employee."
             })
 
+        # ---------------------------------------------------------
+        # Final duplicate protection
+        #
+        # This protects against a race condition where another
+        # request creates the same username/email after validate()
+        # but before create_user().
+        # ---------------------------------------------------------
+        if User.objects.filter(username=username).exists():
+            raise serializers.ValidationError({
+                "username": "This username is already in use."
+            })
+
+        if User.objects.filter(email__iexact=email).exists():
+            raise serializers.ValidationError({
+                "email": "This email address is already in use."
+            })
+
+        # ---------------------------------------------------------
+        # Create User
+        # ---------------------------------------------------------
         user = User.objects.create_user(
             username=username,
-            email=user_data.get("email", ""),
+            email=email,
             password=password,
             first_name=user_data.get("first_name", ""),
             last_name=user_data.get("last_name", ""),
         )
 
+        # ---------------------------------------------------------
+        # Create Employee
+        # ---------------------------------------------------------
         employee = Employee.objects.create(
             user=user,
             **validated_data,
@@ -120,34 +204,50 @@ class EmployeeSerializer(serializers.ModelSerializer):
         return employee
 
     def update(self, instance, validated_data):
+        """
+        Update both the Employee and its related User.
+        """
+
         user_data = validated_data.pop("user", {})
         password = validated_data.pop("password", None)
 
         user = instance.user
 
-        # Update username
+        # ---------------------------------------------------------
+        # Username
+        # ---------------------------------------------------------
         if "username" in user_data:
             user.username = user_data["username"]
 
-        # Update email
+        # ---------------------------------------------------------
+        # Email
+        # ---------------------------------------------------------
         if "email" in user_data:
             user.email = user_data["email"]
 
-        # Update first name
+        # ---------------------------------------------------------
+        # First name
+        # ---------------------------------------------------------
         if "first_name" in user_data:
             user.first_name = user_data["first_name"]
 
-        # Update last name
+        # ---------------------------------------------------------
+        # Last name
+        # ---------------------------------------------------------
         if "last_name" in user_data:
             user.last_name = user_data["last_name"]
 
-        # Update password only if supplied
+        # ---------------------------------------------------------
+        # Password
+        # ---------------------------------------------------------
         if password:
             user.set_password(password)
 
         user.save()
 
-        # Update Employee fields
+        # ---------------------------------------------------------
+        # Employee fields
+        # ---------------------------------------------------------
         for attr, value in validated_data.items():
             setattr(instance, attr, value)
 

@@ -1,11 +1,282 @@
+
+<script setup>
+import {
+  computed,
+  onMounted,
+  ref,
+} from "vue";
+
+import { getReportData } from "../api/reports";
+import BackToDashboard from "../components/BackToDashboard.vue";
+
+
+// ======================================================
+// DATA
+// ======================================================
+
+const employees = ref([]);
+const inventory = ref([]);
+const equipment = ref([]);
+const workOrders = ref([]);
+const incidents = ref([]);
+
+const loading = ref(false);
+const hasLoaded = ref(false);
+const fatalError = ref("");
+
+const errors = ref({
+  employees: false,
+  inventory: false,
+  equipment: false,
+  workOrders: false,
+  incidents: false,
+});
+
+
+// ======================================================
+// EMPLOYEE STATISTICS
+// ======================================================
+
+const employeeStats = computed(() => ({
+  active: employees.value.filter(
+    (item) => item.employment_status === "ACTIVE"
+  ).length,
+
+  onLeave: employees.value.filter(
+    (item) => item.employment_status === "ON_LEAVE"
+  ).length,
+
+  suspended: employees.value.filter(
+    (item) => item.employment_status === "SUSPENDED"
+  ).length,
+
+  terminated: employees.value.filter(
+    (item) => item.employment_status === "TERMINATED"
+  ).length,
+}));
+
+
+// ======================================================
+// INVENTORY STATISTICS
+// ======================================================
+
+const inventoryStats = computed(() => ({
+  inStock: inventory.value.filter(
+    (item) => item.stock_status === "IN_STOCK"
+  ).length,
+
+  lowStock: inventory.value.filter(
+    (item) => item.stock_status === "LOW_STOCK"
+  ).length,
+
+  outOfStock: inventory.value.filter(
+    (item) => item.stock_status === "OUT_OF_STOCK"
+  ).length,
+
+  active: inventory.value.filter(
+    (item) => item.is_active === true
+  ).length,
+}));
+
+
+// ======================================================
+// EQUIPMENT STATISTICS
+// ======================================================
+
+const equipmentStats = computed(() => ({
+  operational: equipment.value.filter(
+    (item) => item.status === "OPERATIONAL"
+  ).length,
+
+  maintenance: equipment.value.filter(
+    (item) => item.status === "UNDER_MAINTENANCE"
+  ).length,
+
+  outOfService: equipment.value.filter(
+    (item) => item.status === "OUT_OF_SERVICE"
+  ).length,
+
+  retired: equipment.value.filter(
+    (item) => item.status === "RETIRED"
+  ).length,
+}));
+
+
+// ======================================================
+// WORK ORDER STATISTICS
+// ======================================================
+
+const workOrderStats = computed(() => ({
+  open: workOrders.value.filter(
+    (item) => item.status === "OPEN"
+  ).length,
+
+  assigned: workOrders.value.filter(
+    (item) => item.status === "ASSIGNED"
+  ).length,
+
+  inProgress: workOrders.value.filter(
+    (item) => item.status === "IN_PROGRESS"
+  ).length,
+
+  onHold: workOrders.value.filter(
+    (item) => item.status === "ON_HOLD"
+  ).length,
+
+  completed: workOrders.value.filter(
+    (item) => item.status === "COMPLETED"
+  ).length,
+
+  cancelled: workOrders.value.filter(
+    (item) => item.status === "CANCELLED"
+  ).length,
+}));
+
+
+// ======================================================
+// INCIDENT STATISTICS
+// ======================================================
+
+const incidentStats = computed(() => ({
+  reported: incidents.value.filter(
+    (item) => item.status === "REPORTED"
+  ).length,
+
+  investigating: incidents.value.filter(
+    (item) => item.status === "INVESTIGATING"
+  ).length,
+
+  resolved: incidents.value.filter(
+    (item) => item.status === "RESOLVED"
+  ).length,
+
+  closed: incidents.value.filter(
+    (item) => item.status === "CLOSED"
+  ).length,
+
+  critical: incidents.value.filter(
+    (item) => item.severity === "CRITICAL"
+  ).length,
+
+  unresolved: incidents.value.filter(
+    (item) => item.is_resolved !== true
+  ).length,
+}));
+
+
+// ======================================================
+// API WARNINGS
+// ======================================================
+
+const apiWarnings = computed(() => {
+  const warnings = [];
+
+  if (errors.value.employees) {
+    warnings.push("Employee data could not be loaded.");
+  }
+
+  if (errors.value.inventory) {
+    warnings.push("Inventory data could not be loaded.");
+  }
+
+  if (errors.value.equipment) {
+    warnings.push("Equipment data could not be loaded.");
+  }
+
+  if (errors.value.workOrders) {
+    warnings.push("Work order data could not be loaded.");
+  }
+
+  if (errors.value.incidents) {
+    warnings.push("Incident data could not be loaded.");
+  }
+
+  return warnings;
+});
+
+
+// ======================================================
+// LOAD REPORT DATA
+// ======================================================
+
+async function loadReports() {
+  loading.value = true;
+  fatalError.value = "";
+
+  try {
+    const data = await getReportData();
+
+    employees.value = Array.isArray(data.employees)
+      ? data.employees
+      : [];
+
+    inventory.value = Array.isArray(data.inventory)
+      ? data.inventory
+      : [];
+
+    equipment.value = Array.isArray(data.equipment)
+      ? data.equipment
+      : [];
+
+    workOrders.value = Array.isArray(data.workOrders)
+      ? data.workOrders
+      : [];
+
+    incidents.value = Array.isArray(data.incidents)
+      ? data.incidents
+      : [];
+
+    errors.value = {
+      employees: Boolean(data.errors?.employees),
+      inventory: Boolean(data.errors?.inventory),
+      equipment: Boolean(data.errors?.equipment),
+      workOrders: Boolean(data.errors?.workOrders),
+      incidents: Boolean(data.errors?.incidents),
+    };
+
+  } catch (error) {
+    console.error(
+      "Reports loading error:",
+      error
+    );
+
+    fatalError.value =
+      "Unable to load reports. Please try again.";
+  } finally {
+    loading.value = false;
+    hasLoaded.value = true;
+  }
+}
+
+
+// ======================================================
+// INITIAL LOAD
+// ======================================================
+
+onMounted(() => {
+  loadReports();
+});
+</script>
+
+
 <template>
   <div class="reports-page">
+
+    <!-- BACK TO DASHBOARD -->
+    <BackToDashboard />
+
+
     <!-- HEADER -->
     <header class="reports-header">
-      <div>
-        <span class="eyebrow">ENTERPRISEOPS</span>
 
-        <h1>Reports & Analytics</h1>
+      <div>
+        <span class="eyebrow">
+          ENTERPRISEOPS
+        </span>
+
+        <h1>
+          Reports & Analytics
+        </h1>
 
         <p>
           Operational overview across employees, inventory,
@@ -13,34 +284,57 @@
         </p>
       </div>
 
+
       <button
         class="refresh-button"
+        type="button"
         :disabled="loading"
         @click="loadReports"
       >
         {{ loading ? "Refreshing..." : "Refresh Data" }}
       </button>
+
     </header>
 
+
     <!-- ERROR -->
-    <div v-if="fatalError" class="error-banner">
+    <div
+      v-if="fatalError"
+      class="error-banner"
+    >
       {{ fatalError }}
     </div>
 
+
     <!-- LOADING -->
-    <div v-if="loading && !hasLoaded" class="loading-state">
+    <div
+      v-if="loading && !hasLoaded"
+      class="loading-state"
+    >
+
       <div class="spinner"></div>
 
-      <p>Loading operational reports...</p>
+      <p>
+        Loading operational reports...
+      </p>
+
     </div>
 
+
     <!-- REPORT CONTENT -->
-    <main v-else class="reports-content">
+    <main
+      v-else
+      class="reports-content"
+    >
+
 
       <!-- OVERVIEW CARDS -->
       <section class="overview-grid">
 
+
+        <!-- EMPLOYEES -->
         <article class="stat-card">
+
           <div class="stat-icon employees-icon">
             👥
           </div>
@@ -58,10 +352,13 @@
               {{ employeeStats.active }} active
             </small>
           </div>
+
         </article>
 
 
+        <!-- INVENTORY -->
         <article class="stat-card">
+
           <div class="stat-icon inventory-icon">
             📦
           </div>
@@ -79,10 +376,13 @@
               {{ inventoryStats.lowStock }} low stock
             </small>
           </div>
+
         </article>
 
 
+        <!-- EQUIPMENT -->
         <article class="stat-card">
+
           <div class="stat-icon equipment-icon">
             ⚙️
           </div>
@@ -100,10 +400,13 @@
               {{ equipmentStats.operational }} operational
             </small>
           </div>
+
         </article>
 
 
+        <!-- WORK ORDERS -->
         <article class="stat-card">
+
           <div class="stat-icon work-icon">
             🔧
           </div>
@@ -121,10 +424,13 @@
               {{ workOrderStats.open }} open
             </small>
           </div>
+
         </article>
 
 
+        <!-- INCIDENTS -->
         <article class="stat-card">
+
           <div class="stat-icon incident-icon">
             ⚠️
           </div>
@@ -142,29 +448,35 @@
               {{ incidentStats.unresolved }} unresolved
             </small>
           </div>
+
         </article>
 
       </section>
 
 
-      <!-- TWO COLUMN SECTION -->
+      <!-- WORK ORDERS + INCIDENTS -->
       <section class="reports-grid">
+
 
         <!-- WORK ORDERS -->
         <article class="report-card">
 
           <div class="card-header">
+
             <div>
               <span class="card-eyebrow">
                 WORK ORDERS
               </span>
 
-              <h2>Status Overview</h2>
+              <h2>
+                Status Overview
+              </h2>
             </div>
 
             <span class="total-badge">
               {{ workOrders.length }} total
             </span>
+
           </div>
 
 
@@ -213,6 +525,7 @@
             </div>
 
           </div>
+
         </article>
 
 
@@ -220,17 +533,21 @@
         <article class="report-card">
 
           <div class="card-header">
+
             <div>
               <span class="card-eyebrow">
                 INCIDENTS
               </span>
 
-              <h2>Status Overview</h2>
+              <h2>
+                Status Overview
+              </h2>
             </div>
 
             <span class="total-badge">
               {{ incidents.length }} total
             </span>
+
           </div>
 
 
@@ -272,26 +589,33 @@
             </div>
 
           </div>
+
         </article>
 
       </section>
 
 
-      <!-- SECOND ROW -->
+      <!-- EQUIPMENT + INVENTORY -->
       <section class="reports-grid">
+
 
         <!-- EQUIPMENT -->
         <article class="report-card">
 
           <div class="card-header">
+
             <div>
               <span class="card-eyebrow">
                 EQUIPMENT
               </span>
 
-              <h2>Equipment Health</h2>
+              <h2>
+                Equipment Health
+              </h2>
             </div>
+
           </div>
+
 
           <div class="health-grid">
 
@@ -344,14 +668,19 @@
         <article class="report-card">
 
           <div class="card-header">
+
             <div>
               <span class="card-eyebrow">
                 INVENTORY
               </span>
 
-              <h2>Stock Overview</h2>
+              <h2>
+                Stock Overview
+              </h2>
             </div>
+
           </div>
+
 
           <div class="health-grid">
 
@@ -406,17 +735,21 @@
       <section class="report-card">
 
         <div class="card-header">
+
           <div>
             <span class="card-eyebrow">
               EMPLOYEES
             </span>
 
-            <h2>Employment Status</h2>
+            <h2>
+              Employment Status
+            </h2>
           </div>
 
           <span class="total-badge">
             {{ employees.length }} total
           </span>
+
         </div>
 
 
@@ -427,7 +760,9 @@
               {{ employeeStats.active }}
             </strong>
 
-            <span>Active</span>
+            <span>
+              Active
+            </span>
           </div>
 
           <div>
@@ -435,7 +770,9 @@
               {{ employeeStats.onLeave }}
             </strong>
 
-            <span>On Leave</span>
+            <span>
+              On Leave
+            </span>
           </div>
 
           <div>
@@ -443,7 +780,9 @@
               {{ employeeStats.suspended }}
             </strong>
 
-            <span>Suspended</span>
+            <span>
+              Suspended
+            </span>
           </div>
 
           <div>
@@ -451,7 +790,9 @@
               {{ employeeStats.terminated }}
             </strong>
 
-            <span>Terminated</span>
+            <span>
+              Terminated
+            </span>
           </div>
 
         </div>
@@ -470,244 +811,31 @@
         </h3>
 
         <ul>
+
           <li
             v-for="warning in apiWarnings"
             :key="warning"
           >
             {{ warning }}
           </li>
+
         </ul>
 
       </section>
 
     </main>
+
   </div>
 </template>
 
 
-<script setup>
-import {
-  computed,
-  onMounted,
-  ref,
-} from "vue";
-
-import { getReportData } from "../api/reports";
-
-
-const employees = ref([]);
-const inventory = ref([]);
-const equipment = ref([]);
-const workOrders = ref([]);
-const incidents = ref([]);
-
-const loading = ref(false);
-const hasLoaded = ref(false);
-const fatalError = ref("");
-
-const errors = ref({
-  employees: false,
-  inventory: false,
-  equipment: false,
-  workOrders: false,
-  incidents: false,
-});
-
-
-const employeeStats = computed(() => ({
-  active: employees.value.filter(
-    (item) => item.employment_status === "ACTIVE"
-  ).length,
-
-  onLeave: employees.value.filter(
-    (item) => item.employment_status === "ON_LEAVE"
-  ).length,
-
-  suspended: employees.value.filter(
-    (item) => item.employment_status === "SUSPENDED"
-  ).length,
-
-  terminated: employees.value.filter(
-    (item) => item.employment_status === "TERMINATED"
-  ).length,
-}));
-
-
-const inventoryStats = computed(() => ({
-  inStock: inventory.value.filter(
-    (item) => item.stock_status === "IN_STOCK"
-  ).length,
-
-  lowStock: inventory.value.filter(
-    (item) => item.stock_status === "LOW_STOCK"
-  ).length,
-
-  outOfStock: inventory.value.filter(
-    (item) => item.stock_status === "OUT_OF_STOCK"
-  ).length,
-
-  active: inventory.value.filter(
-    (item) => item.is_active === true
-  ).length,
-}));
-
-
-const equipmentStats = computed(() => ({
-  operational: equipment.value.filter(
-    (item) => item.status === "OPERATIONAL"
-  ).length,
-
-  maintenance: equipment.value.filter(
-    (item) => item.status === "UNDER_MAINTENANCE"
-  ).length,
-
-  outOfService: equipment.value.filter(
-    (item) => item.status === "OUT_OF_SERVICE"
-  ).length,
-
-  retired: equipment.value.filter(
-    (item) => item.status === "RETIRED"
-  ).length,
-}));
-
-
-const workOrderStats = computed(() => ({
-  open: workOrders.value.filter(
-    (item) => item.status === "OPEN"
-  ).length,
-
-  assigned: workOrders.value.filter(
-    (item) => item.status === "ASSIGNED"
-  ).length,
-
-  inProgress: workOrders.value.filter(
-    (item) => item.status === "IN_PROGRESS"
-  ).length,
-
-  onHold: workOrders.value.filter(
-    (item) => item.status === "ON_HOLD"
-  ).length,
-
-  completed: workOrders.value.filter(
-    (item) => item.status === "COMPLETED"
-  ).length,
-
-  cancelled: workOrders.value.filter(
-    (item) => item.status === "CANCELLED"
-  ).length,
-}));
-
-
-const incidentStats = computed(() => ({
-  reported: incidents.value.filter(
-    (item) => item.status === "REPORTED"
-  ).length,
-
-  investigating: incidents.value.filter(
-    (item) => item.status === "INVESTIGATING"
-  ).length,
-
-  resolved: incidents.value.filter(
-    (item) => item.status === "RESOLVED"
-  ).length,
-
-  closed: incidents.value.filter(
-    (item) => item.status === "CLOSED"
-  ).length,
-
-  critical: incidents.value.filter(
-    (item) => item.severity === "CRITICAL"
-  ).length,
-
-  unresolved: incidents.value.filter(
-    (item) => item.is_resolved !== true
-  ).length,
-}));
-
-
-const apiWarnings = computed(() => {
-  const warnings = [];
-
-  if (errors.value.employees) {
-    warnings.push("Employee data could not be loaded.");
-  }
-
-  if (errors.value.inventory) {
-    warnings.push("Inventory data could not be loaded.");
-  }
-
-  if (errors.value.equipment) {
-    warnings.push("Equipment data could not be loaded.");
-  }
-
-  if (errors.value.workOrders) {
-    warnings.push("Work order data could not be loaded.");
-  }
-
-  if (errors.value.incidents) {
-    warnings.push("Incident data could not be loaded.");
-  }
-
-  return warnings;
-});
-
-
-async function loadReports() {
-  loading.value = true;
-  fatalError.value = "";
-
-  try {
-    const data = await getReportData();
-
-    employees.value = Array.isArray(data.employees)
-      ? data.employees
-      : [];
-
-    inventory.value = Array.isArray(data.inventory)
-      ? data.inventory
-      : [];
-
-    equipment.value = Array.isArray(data.equipment)
-      ? data.equipment
-      : [];
-
-    workOrders.value = Array.isArray(data.workOrders)
-      ? data.workOrders
-      : [];
-
-    incidents.value = Array.isArray(data.incidents)
-      ? data.incidents
-      : [];
-
-    errors.value = data.errors;
-
-  } catch (error) {
-    console.error(
-      "Reports loading error:",
-      error
-    );
-
-    fatalError.value =
-      "Unable to load reports. Please try again.";
-  } finally {
-    loading.value = false;
-    hasLoaded.value = true;
-  }
-}
-
-
-onMounted(() => {
-  loadReports();
-});
-</script>
-
-
 <style scoped>
+
 .reports-page {
   min-height: 100vh;
   padding: 35px;
-  background: #f8fafc;
-  color: #0f172a;
+  background: var(--bg-primary, #f8fafc);
+  color: var(--text-primary, #0f172a);
 }
 
 
@@ -723,7 +851,7 @@ onMounted(() => {
 .eyebrow {
   display: block;
   margin-bottom: 8px;
-  color: #2563eb;
+  color: var(--primary, #2563eb);
   font-size: 11px;
   font-weight: 800;
   letter-spacing: 1.4px;
@@ -733,13 +861,14 @@ onMounted(() => {
 .reports-header h1 {
   margin: 0;
   font-size: 32px;
+  font-weight: 800;
   letter-spacing: -0.8px;
 }
 
 
 .reports-header p {
   margin: 9px 0 0;
-  color: #64748b;
+  color: var(--text-secondary, #64748b);
   font-size: 14px;
 }
 
@@ -750,7 +879,7 @@ onMounted(() => {
   padding: 0 18px;
   border: none;
   border-radius: 8px;
-  background: #2563eb;
+  background: var(--primary, #2563eb);
   color: white;
   font-size: 13px;
   font-weight: 700;
@@ -759,7 +888,7 @@ onMounted(() => {
 
 
 .refresh-button:hover:not(:disabled) {
-  background: #1d4ed8;
+  opacity: 0.9;
 }
 
 
@@ -771,8 +900,7 @@ onMounted(() => {
 
 .overview-grid {
   display: grid;
-  grid-template-columns:
-    repeat(5, minmax(0, 1fr));
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: 16px;
   margin-bottom: 20px;
 }
@@ -784,17 +912,17 @@ onMounted(() => {
   gap: 14px;
   min-height: 120px;
   padding: 20px;
-  border: 1px solid #e2e8f0;
+  border: 1px solid var(--border-color, #e2e8f0);
   border-radius: 12px;
-  background: white;
-  box-shadow:
-    0 2px 8px rgba(15, 23, 42, 0.04);
+  background: var(--bg-secondary, white);
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.04);
 }
 
 
 .stat-icon {
   width: 44px;
   height: 44px;
+  flex-shrink: 0;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -807,7 +935,7 @@ onMounted(() => {
 .stat-label {
   display: block;
   margin-bottom: 4px;
-  color: #64748b;
+  color: var(--text-secondary, #64748b);
   font-size: 11px;
   font-weight: 700;
   text-transform: uppercase;
@@ -817,21 +945,21 @@ onMounted(() => {
 .stat-card strong {
   display: block;
   font-size: 25px;
+  font-weight: 800;
 }
 
 
 .stat-card small {
   display: block;
   margin-top: 3px;
-  color: #64748b;
+  color: var(--text-secondary, #64748b);
   font-size: 11px;
 }
 
 
 .reports-grid {
   display: grid;
-  grid-template-columns:
-    repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 20px;
   margin-bottom: 20px;
 }
@@ -839,11 +967,10 @@ onMounted(() => {
 
 .report-card {
   padding: 24px;
-  border: 1px solid #e2e8f0;
+  border: 1px solid var(--border-color, #e2e8f0);
   border-radius: 12px;
-  background: white;
-  box-shadow:
-    0 2px 8px rgba(15, 23, 42, 0.04);
+  background: var(--bg-secondary, white);
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.04);
 }
 
 
@@ -857,7 +984,7 @@ onMounted(() => {
 
 
 .card-eyebrow {
-  color: #64748b;
+  color: var(--text-secondary, #64748b);
   font-size: 10px;
   font-weight: 800;
   letter-spacing: 1.2px;
@@ -867,6 +994,7 @@ onMounted(() => {
 .card-header h2 {
   margin: 5px 0 0;
   font-size: 19px;
+  font-weight: 800;
 }
 
 
@@ -925,8 +1053,7 @@ onMounted(() => {
 
 .health-grid {
   display: grid;
-  grid-template-columns:
-    repeat(2, 1fr);
+  grid-template-columns: repeat(2, 1fr);
   gap: 12px;
 }
 
@@ -941,6 +1068,7 @@ onMounted(() => {
 .health-item strong {
   display: block;
   font-size: 25px;
+  font-weight: 800;
 }
 
 
@@ -964,8 +1092,7 @@ onMounted(() => {
 
 .employee-status-grid {
   display: grid;
-  grid-template-columns:
-    repeat(4, 1fr);
+  grid-template-columns: repeat(4, 1fr);
   gap: 12px;
 }
 
@@ -980,6 +1107,7 @@ onMounted(() => {
 .employee-status-grid strong {
   display: block;
   font-size: 25px;
+  font-weight: 800;
 }
 
 
@@ -1022,6 +1150,7 @@ onMounted(() => {
   background: #fef2f2;
   color: #b91c1c;
   font-size: 13px;
+  font-weight: 600;
 }
 
 
@@ -1055,13 +1184,13 @@ onMounted(() => {
 
 @media (max-width: 1200px) {
   .overview-grid {
-    grid-template-columns:
-      repeat(3, 1fr);
+    grid-template-columns: repeat(3, 1fr);
   }
 }
 
 
 @media (max-width: 800px) {
+
   .reports-page {
     padding: 20px;
   }
@@ -1071,8 +1200,7 @@ onMounted(() => {
   }
 
   .overview-grid {
-    grid-template-columns:
-      repeat(2, 1fr);
+    grid-template-columns: repeat(2, 1fr);
   }
 
   .reports-grid {
@@ -1080,13 +1208,13 @@ onMounted(() => {
   }
 
   .employee-status-grid {
-    grid-template-columns:
-      repeat(2, 1fr);
+    grid-template-columns: repeat(2, 1fr);
   }
 }
 
 
 @media (max-width: 500px) {
+
   .overview-grid {
     grid-template-columns: 1fr;
   }
@@ -1098,5 +1226,10 @@ onMounted(() => {
   .reports-header h1 {
     font-size: 26px;
   }
+
+  .employee-status-grid {
+    grid-template-columns: 1fr;
+  }
 }
+
 </style>

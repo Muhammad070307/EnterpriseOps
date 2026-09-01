@@ -6,15 +6,15 @@ class User(AbstractUser):
     class Role(models.TextChoices):
         ADMIN = "ADMIN", "Administrator"
         MANAGER = "MANAGER", "Manager"
-        EMPLOYEE = "EMPLOYEE", "Employee"
         TECHNICIAN = "TECHNICIAN", "Technician"
         SUPERVISOR = "SUPERVISOR", "Supervisor"
 
     email = models.EmailField(unique=True)
+
     role = models.CharField(
         max_length=20,
         choices=Role.choices,
-        default=Role.EMPLOYEE,
+        default=Role.TECHNICIAN,
     )
 
     def __str__(self):
